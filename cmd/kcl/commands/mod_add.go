@@ -33,6 +33,10 @@ const (
   # Add the module dependency from the local file system by file url
   kcl mod add /path/to/another_module
 
+  # Add the module dependency named "difflib" under [dev_dependencies], so that it
+  # is only resolved by "kcl test" and not by "kcl run"
+  kcl mod add difflib --dev
+
   # Add the module dependency from the GitHub by the tag flag
   kcl mod add --git https://github.com/kcl-lang/konfig --tag v0.4.0
 
@@ -81,6 +85,7 @@ func NewModAddCmd(cli *client.KpmClient) *cobra.Command {
 	cmd.Flags().StringVar(&branch, "branch", "", "git repository branch")
 	cmd.Flags().StringVar(&path, "path", "", "filesystem path to local dependency to add")
 	cmd.Flags().StringVar(&rename, "rename", "", "rename the dependency")
+	cmd.Flags().BoolVar(&dev, "dev", false, "add the dependency under [dev_dependencies] in kcl.mod; only resolved by 'kcl test'")
 	cmd.Flags().BoolVar(&noSumCheck, "no_sum_check", false, "do not check the checksum of the package and update kcl.mod.lock")
 	cmd.Flags().BoolVar(&insecureSkipTLSverify, "insecure-skip-tls-verify", false, "skip tls certificate checks for the KCL module download")
 
@@ -149,6 +154,7 @@ func ModAdd(cli *client.KpmClient, args []string) error {
 	err = cli.Add(
 		client.WithAddKclPkg(kclPkg),
 		client.WithAddSource(source),
+		client.WithIsDevDep(dev),
 	)
 	if err != nil {
 		return err

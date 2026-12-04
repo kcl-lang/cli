@@ -440,7 +440,18 @@ func CompileOptionFromCli(o *RunOptions) *opt.CompileOptions {
 // It will find `kcl.mod` recursively from the path, resolve deps
 // in the `kcl.mod` and return the option. If not found, return the
 // empty option.
+//
+// Only the `[dependencies]` of the `kcl.mod` are resolved. Use
+// LoadAllDepsFrom to also resolve its `[dev_dependencies]`.
 func LoadDepsFrom(path string, quiet bool) (*kcl.Option, error) {
+	return LoadAllDepsFrom(path, quiet, false)
+}
+
+// LoadAllDepsFrom is like LoadDepsFrom, but when includeDevDeps is true it
+// also resolves the `[dev_dependencies]` of the `kcl.mod`, i.e. the packages
+// that are only imported by the test files of the package. A regular
+// dependency wins over a dev dependency with the same name.
+func LoadAllDepsFrom(path string, quiet, includeDevDeps bool) (*kcl.Option, error) {
 	o := kcl.NewOption()
 	entry, errEvent := runner.FindRunEntryFrom([]string{path})
 	if errEvent != nil {
@@ -458,7 +469,7 @@ func LoadDepsFrom(path string, quiet bool) (*kcl.Option, error) {
 		if err != nil {
 			return o, err
 		}
-		depsMap, err := cli.ResolveDepsIntoMap(pkg)
+		depsMap, err := cli.ResolveAllDepsIntoMap(pkg, includeDevDeps)
 		if err != nil {
 			return o, err
 		}

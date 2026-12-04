@@ -38,6 +38,7 @@ var (
 	branch                string
 	target                string
 	rename                string
+	dev                   bool
 	noSumCheck            bool
 	insecureSkipTLSverify bool
 	force                 bool
