@@ -39,15 +39,13 @@ func TestNewRunCmd(t *testing.T) {
 		t.Errorf("RunE function returned an error: %v", err)
 	}
 
-	args = []string{"error.k"}
-	err = runE(cmd, args)
-	if !strings.Contains(err.Error(), "Cannot find the kcl file") {
-		t.Errorf("RunE function returned an error: %v", err)
-	}
-
-	args = []string{"error.k"}
-	err = runE(cmd, args)
-	if !strings.Contains(err.Error(), "Cannot find the kcl file") {
-		t.Errorf("RunE function returned an error: %v", err)
+	// Use a new command for every run: the options of a command keep the
+	// entries of its previous runs.
+	for _, args := range [][]string{{"error.k"}, {"./error.k"}} {
+		runCmd := NewRunCmd()
+		err = runCmd.RunE(runCmd, args)
+		if err == nil || !strings.Contains(err.Error(), "Cannot find the kcl file") {
+			t.Errorf("RunE function returned an unexpected error for %v: %v", args, err)
+		}
 	}
 }
