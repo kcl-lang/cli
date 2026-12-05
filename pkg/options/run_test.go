@@ -2,6 +2,7 @@ package options
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -210,6 +211,91 @@ func TestRunOptions_Validate(t *testing.T) {
 			t.Errorf("unexpected error message:\nexpected: %s\ngot: %s", expectedError, err.Error())
 		}
 	}
+}
+
+func TestRunOptions_ValidateSourcemapFormat(t *testing.T) {
+	// The source map indexes the lines of the YAML output, so it cannot be
+	// requested for another output format.
+	for _, format := range []string{Json, Toml, Xml, "JSON"} {
+		options := NewRunOptions()
+		options.Format = format
+		options.SourcemapOutput = "main.map"
+		err := options.Validate()
+		assert.Error(t, err, fmt.Sprintf("cannot specify a source map with the %s output format, the source map only maps the yaml output", format))
+	}
+	for _, format := range []string{Yaml, "YAML", ""} {
+		options := NewRunOptions()
+		options.Format = format
+		options.SourcemapOutput = "main.map"
+		assert.NilError(t, options.Validate())
+	}
+}
+
+func TestRunOptions_RunSourcemap(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "main.k")
+	assert.NilError(t, os.WriteFile(entry, []byte(`schema Service:
+    port: int
+
+name = "app"
+labels = {
+    tier = "web"
+}
+service = Service {port = 80}
+`), 0644))
+	output := filepath.Join(dir, "main.yaml")
+	sourcemap := filepath.Join(dir, "main.yaml.map")
+
+	options := NewRunOptions()
+	options.Entries = []string{entry}
+	options.Output = output
+	options.SourcemapOutput = sourcemap
+	assert.NilError(t, options.Validate())
+	assert.NilError(t, options.Run())
+
+	// The YAML output is unchanged.
+	yaml, err := os.ReadFile(output)
+	assert.NilError(t, err)
+	assert.Equal(t, string(yaml), "name: app\nlabels:\n  tier: web\nservice:\n  port: 80\n")
+
+	// The source map maps the top-level keys of the YAML output to main.k.
+	content, err := os.ReadFile(sourcemap)
+	assert.NilError(t, err)
+	var doc struct {
+		Version int      `json:"version"`
+		File    string   `json:"file"`
+		Sources []string `json:"sources"`
+		Names   []string `json:"names"`
+	}
+	assert.NilError(t, json.Unmarshal(content, &doc))
+	assert.Equal(t, doc.Version, 3)
+	assert.Equal(t, doc.File, sourcemap)
+	assert.DeepEqual(t, doc.Names, []string{"name", "labels", "service"})
+	assert.Equal(t, len(doc.Sources), 1)
+	// The runtime records the real path of the source, e.g. /private/var on
+	// macOS for a temp dir under /var.
+	wantSource, err := filepath.EvalSymlinks(entry)
+	assert.NilError(t, err)
+	gotSource, err := filepath.EvalSymlinks(doc.Sources[0])
+	assert.NilError(t, err)
+	assert.Equal(t, gotSource, wantSource)
+}
+
+func TestRunOptions_RunSourcemapOnError(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "main.k")
+	assert.NilError(t, os.WriteFile(entry, []byte("a = undefined_var\n"), 0644))
+	sourcemap := filepath.Join(dir, "main.yaml.map")
+
+	options := NewRunOptions()
+	options.Entries = []string{entry}
+	options.Writer = &bytes.Buffer{}
+	options.SourcemapOutput = sourcemap
+	assert.ErrorContains(t, options.Run(), "name 'undefined_var' is not defined")
+
+	// No source map is written for a failed run.
+	_, err := os.Stat(sourcemap)
+	assert.Assert(t, os.IsNotExist(err), "unexpected source map: %v", err)
 }
 
 func TestRunPkg(t *testing.T) {
