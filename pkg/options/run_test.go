@@ -3,7 +3,9 @@ package options
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -224,6 +226,63 @@ func TestRunPkg(t *testing.T) {
 	resStr = strings.ReplaceAll(resStr, "\n", "")
 
 	assert.Equal(t, resStr, "The_first_kcl_program: Hello World!")
+}
+
+func TestRunOptions_RunNoCache(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	writeKclPkg(t, repo, "remote_pkg", "")
+	git := func(args ...string) {
+		t.Helper()
+		args = append([]string{"-C", repo, "-c", "user.name=kcl", "-c", "user.email=kcl@example.com", "-c", "commit.gpgsign=false"}, args...)
+		out, err := exec.Command("git", args...).CombinedOutput()
+		assert.NilError(t, err, string(out))
+	}
+	commit := func(code string) {
+		t.Helper()
+		assert.NilError(t, os.WriteFile(filepath.Join(repo, "main.k"), []byte(code), 0644))
+		git("add", "-A")
+		git("commit", "-q", "-m", code)
+	}
+	git("init", "-q", "-b", "main")
+	commit("message = \"v1\"\n")
+
+	// Serve the local repository under a remote URL: kpm clones Git
+	// packages with the git command, which rewrites the URL through
+	// url.<base>.insteadOf.
+	base := (&url.URL{Scheme: "file", Path: filepath.ToSlash(root) + "/"}).String()
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+base+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://kcl.test/")
+	// Keep the package cache away from the user's, and use the default
+	// cache behaviour whatever the environment says.
+	t.Setenv("KCL_PKG_PATH", filepath.Join(root, "kpm"))
+	t.Setenv("KPM_RUN_NO_CACHE", "")
+
+	run := func(noCache bool) string {
+		t.Helper()
+		var buf bytes.Buffer
+		options := NewRunOptions()
+		options.Git = "https://kcl.test/repo"
+		options.Branch = "main"
+		options.NoCache = noCache
+		options.Quiet = true
+		options.Writer = &buf
+		assert.NilError(t, options.Complete(nil))
+		assert.NilError(t, options.Validate())
+		assert.NilError(t, options.Run())
+		return buf.String()
+	}
+
+	assert.Equal(t, run(false), "message: v1\n")
+	commit("message = \"v2\"\n")
+	// A run of the same branch reuses the package cached by the first run...
+	assert.Equal(t, run(false), "message: v1\n")
+	// ...unless the cache is skipped.
+	assert.Equal(t, run(true), "message: v2\n")
 }
 
 func TestLoadAllDepsFrom(t *testing.T) {
