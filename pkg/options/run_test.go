@@ -133,6 +133,70 @@ func TestRunOptions_Complete(t *testing.T) {
 	}
 }
 
+func TestRunOptions_CompletePathArgs(t *testing.T) {
+	// An arg written as a path is an entry even when it does not exist, so
+	// that it is reported as a missing file instead of being taken for a
+	// package name.
+	for _, arg := range []string{
+		"not_exist.k",
+		"./not_exist.k",
+		"path/to/not_exist.k",
+		"path/to/not_exist_dir",
+		"not_exist.tar",
+		"not_exist.tgz",
+	} {
+		options := NewRunOptions()
+		err := options.Complete([]string{arg})
+		assert.NilError(t, err)
+		assert.DeepEqual(t, options.Entries, []string{arg})
+		assert.Assert(t, options.ModSpec == nil, "arg %q is taken for a package name", arg)
+	}
+}
+
+func TestRunOptions_CompleteModSpec(t *testing.T) {
+	tests := []struct {
+		arg         string
+		wantName    string
+		wantVersion string
+	}{
+		{arg: "subhelloworld", wantName: "subhelloworld"},
+		{arg: "subhelloworld:0.0.1", wantName: "subhelloworld", wantVersion: "0.0.1"},
+	}
+	for _, tt := range tests {
+		options := NewRunOptions()
+		options.Oci = "oci://ghcr.io/kcl-lang/helloworld"
+		err := options.Complete([]string{tt.arg})
+		assert.NilError(t, err)
+		assert.DeepEqual(t, options.Entries, []string{"oci://ghcr.io/kcl-lang/helloworld"})
+		assert.Assert(t, options.ModSpec != nil, "arg %q is not taken for a package name", tt.arg)
+		assert.Equal(t, options.ModSpec.Name, tt.wantName)
+		assert.Equal(t, options.ModSpec.Version, tt.wantVersion)
+		assert.NilError(t, options.Validate())
+	}
+}
+
+func TestRunOptions_ValidateModSpecWithoutModule(t *testing.T) {
+	for _, arg := range []string{"not_exist_dir", "helloworld:0.1.0"} {
+		options := NewRunOptions()
+		err := options.Complete([]string{arg})
+		assert.NilError(t, err)
+		err = options.Validate()
+		assert.Error(t, err, fmt.Sprintf("cannot find the file or directory '%s', and a package name requires a module given by a URL, --oci or --git", arg))
+	}
+}
+
+func TestRunOptions_RunNotExistFile(t *testing.T) {
+	path, err := filepath.Abs(filepath.Join("testdata", "not_exist.k"))
+	assert.NilError(t, err)
+
+	options := NewRunOptions()
+	err = options.Complete([]string{"./testdata/not_exist.k"})
+	assert.NilError(t, err)
+	assert.NilError(t, options.Validate())
+	err = options.Run()
+	assert.ErrorContains(t, err, "Cannot find the kcl file, please check the file path "+path)
+}
+
 func TestRunOptions_Validate(t *testing.T) {
 	options := NewRunOptions()
 	options.Format = "invalid_format"

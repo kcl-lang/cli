@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/acarl005/stripansi"
@@ -231,8 +232,11 @@ func (o *RunOptions) Complete(args []string) error {
 
 		modSpec := downloader.ModSpec{}
 		err := modSpec.FromString(arg)
-		// If the arg is a directory or is not a Mod Spec, parse it as other source
-		if utils.DirExists(arg) || err != nil {
+		// If the arg is an existing file or directory, is written as a path or
+		// is not a Mod Spec, parse it as other source. A path that does not
+		// exist is still an entry, so that it is reported as a missing file
+		// instead of being taken for a package name.
+		if utils.DirExists(arg) || isPathArg(arg) || err != nil {
 			argUrl, err := url.Parse(arg)
 			if err != nil {
 				return err
@@ -254,6 +258,17 @@ func (o *RunOptions) Complete(args []string) error {
 		}
 	}
 	return nil
+}
+
+// isPathArg reports whether the arg is written as a local path, i.e. it names
+// a KCL file or a package tar, or it contains a path separator. A package
+// name such as 'sub' or 'sub:0.0.1' is never written that way.
+func isPathArg(arg string) bool {
+	switch filepath.Ext(arg) {
+	case constants.KFilePathSuffix, constants.TarPathSuffix, constants.TgzPathSuffix:
+		return true
+	}
+	return strings.ContainsRune(arg, '/') || strings.ContainsRune(arg, filepath.Separator)
 }
 
 // Validate validates the options.
@@ -290,6 +305,16 @@ func (o *RunOptions) Validate() error {
 		if len(o.Entries) > 1 {
 			return fmt.Errorf("cannot specify multiple KCL modules %s", o.Entries)
 		}
+	}
+
+	// A package name selects a package of the module given by an entry,
+	// e.g. 'kcl run sub --oci <url>', so it cannot be used on its own.
+	if o.ModSpec != nil && len(o.Entries) == 0 {
+		spec := o.ModSpec.Name
+		if o.ModSpec.Version != "" {
+			spec += ":" + o.ModSpec.Version
+		}
+		return fmt.Errorf("cannot find the file or directory '%s', and a package name requires a module given by a URL, --oci or --git", spec)
 	}
 
 	if o.Format != "" && strings.ToLower(o.Format) != Json && strings.ToLower(o.Format) != Yaml && strings.ToLower(o.Format) != Toml && strings.ToLower(o.Format) != Xml {
