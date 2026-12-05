@@ -20,6 +20,9 @@ const (
 'KCL test' re-compiles each package along with any files with names matching
 the file pattern "*_test.k". These additional files can contain test functions
 that starts with "test_*".
+
+Besides the [dependencies] of kcl.mod, the test files can import the packages
+declared under [dev_dependencies], e.g., added by 'kcl mod add <package> --dev'.
 `
 	testExample = `  # Test whole current package recursively
   kcl test ./...
@@ -70,7 +73,9 @@ func test(o *kcl.TestOptions, runOpts *options.RunOptions) error {
 	if err != nil {
 		return err
 	}
-	depsOpt, err := options.LoadDepsFrom(pwd, runOpts.Quiet)
+	// Test files may import the packages declared under [dev_dependencies]
+	// in kcl.mod, so resolve them along with the regular dependencies.
+	depsOpt, err := options.LoadAllDepsFrom(pwd, runOpts.Quiet, true)
 	if err != nil {
 		return err
 	}

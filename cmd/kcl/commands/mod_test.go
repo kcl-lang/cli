@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"kcl-lang.io/kpm/pkg/client"
+	pkg "kcl-lang.io/kpm/pkg/package"
 )
 
 func TestModCmdWithSkipTlsVerify(t *testing.T) {
@@ -129,4 +130,48 @@ dep1 = { oci = "%s"}
 	}, []func(){
 		func() { genKclModWithDep(turl.String()) },
 	})
+}
+
+func TestModAddDevDependency(t *testing.T) {
+	root := t.TempDir()
+	writeKclPkg(t, filepath.Join(root, "helper"), "helper", "")
+	writeKclPkg(t, filepath.Join(root, "assertions"), "assertions", "")
+	appPath := filepath.Join(root, "app")
+	writeKclPkg(t, appPath, "app", "")
+	t.Chdir(appPath)
+
+	kpmcli, err := client.NewKpmClient()
+	assert.NoError(t, err)
+
+	// With --dev, the dependency is added under [dev_dependencies].
+	cmd := NewModAddCmd(kpmcli)
+	cmd.SetArgs([]string{"../assertions", "--dev"})
+	assert.NoError(t, cmd.Execute())
+
+	// Without --dev, the dependency is still added under [dependencies].
+	cmd = NewModAddCmd(kpmcli)
+	cmd.SetArgs([]string{"../helper"})
+	assert.NoError(t, cmd.Execute())
+
+	kclPkg, err := pkg.LoadKclPkgWithOpts(
+		pkg.WithPath(appPath),
+		pkg.WithSettings(kpmcli.GetSettings()),
+	)
+	assert.NoError(t, err)
+	// kcl.mod
+	assert.Equal(t, []string{"helper"}, kclPkg.ModFile.Dependencies.Deps.Keys())
+	assert.Equal(t, []string{"assertions"}, kclPkg.ModFile.DevDependencies.Deps.Keys())
+	// kcl.mod.lock
+	assert.Equal(t, []string{"helper"}, kclPkg.Dependencies.Deps.Keys())
+	assert.Equal(t, []string{"assertions"}, kclPkg.DevDependencies.Deps.Keys())
+}
+
+// writeKclPkg writes a KCL package named name into dir, with the given
+// kcl.mod sections appended to its [package] section.
+func writeKclPkg(t *testing.T, dir, name, sections string) {
+	t.Helper()
+	assert.NoError(t, os.MkdirAll(dir, 0755))
+	mod := fmt.Sprintf("[package]\nname = %q\nedition = \"v0.11.0\"\nversion = \"0.0.1\"\n%s", name, sections)
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "kcl.mod"), []byte(mod), 0644))
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "main.k"), []byte("a = 1\n"), 0644))
 }

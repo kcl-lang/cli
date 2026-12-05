@@ -2,10 +2,15 @@ package options
 
 import (
 	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
 	"gotest.tools/v3/assert"
+	"kcl-lang.io/kcl-go/pkg/spec/gpyrpc"
 )
 
 func TestRunOptions_Run(t *testing.T) {
@@ -155,4 +160,51 @@ func TestRunPkg(t *testing.T) {
 	resStr = strings.ReplaceAll(resStr, "\n", "")
 
 	assert.Equal(t, resStr, "The_first_kcl_program: Hello World!")
+}
+
+func TestLoadAllDepsFrom(t *testing.T) {
+	root := t.TempDir()
+	writeKclPkg(t, filepath.Join(root, "helper"), "helper", "")
+	writeKclPkg(t, filepath.Join(root, "assertions"), "assertions", "")
+	appPath := filepath.Join(root, "app")
+	writeKclPkg(t, appPath, "app", `
+[dependencies]
+helper = { path = "../helper" }
+
+[dev_dependencies]
+assertions = { path = "../assertions" }
+`)
+
+	// The dev dependencies are left out by default, as `kcl run` does.
+	o, err := LoadDepsFrom(appPath, true)
+	assert.NilError(t, err)
+	assert.DeepEqual(t, externalPkgNames(o.ExternalPkgs), []string{"helper"})
+
+	// `kcl test` resolves the dev dependencies as well.
+	o, err = LoadAllDepsFrom(appPath, true, true)
+	assert.NilError(t, err)
+	assert.DeepEqual(t, externalPkgNames(o.ExternalPkgs), []string{"assertions", "helper"})
+	for _, p := range o.ExternalPkgs {
+		assert.Equal(t, p.PkgPath, filepath.Join(root, p.PkgName))
+	}
+}
+
+// writeKclPkg writes a KCL package named name into dir, with the given
+// kcl.mod sections appended to its [package] section.
+func writeKclPkg(t *testing.T, dir, name, sections string) {
+	t.Helper()
+	assert.NilError(t, os.MkdirAll(dir, 0755))
+	mod := fmt.Sprintf("[package]\nname = %q\nedition = \"v0.11.0\"\nversion = \"0.0.1\"\n%s", name, sections)
+	assert.NilError(t, os.WriteFile(filepath.Join(dir, "kcl.mod"), []byte(mod), 0644))
+	assert.NilError(t, os.WriteFile(filepath.Join(dir, "main.k"), []byte("a = 1\n"), 0644))
+}
+
+// externalPkgNames returns the sorted names of the external packages.
+func externalPkgNames(pkgs []*gpyrpc.ExternalPkg) []string {
+	names := make([]string, 0, len(pkgs))
+	for _, p := range pkgs {
+		names = append(names, p.PkgName)
+	}
+	sort.Strings(names)
+	return names
 }
