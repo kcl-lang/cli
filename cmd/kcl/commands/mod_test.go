@@ -166,6 +166,54 @@ func TestModAddDevDependency(t *testing.T) {
 	assert.Equal(t, []string{"assertions"}, kclPkg.DevDependencies.Deps.Keys())
 }
 
+func TestModAddNoSumCheck(t *testing.T) {
+	root := t.TempDir()
+	writeKclPkg(t, filepath.Join(root, "helper"), "helper", "")
+	writeKclPkg(t, filepath.Join(root, "assertions"), "assertions", "")
+	writeKclPkg(t, filepath.Join(root, "difflib"), "difflib", "")
+	appPath := filepath.Join(root, "app")
+	writeKclPkg(t, appPath, "app", "")
+	t.Chdir(appPath)
+	lockPath := filepath.Join(appPath, "kcl.mod.lock")
+
+	kpmcli, err := client.NewKpmClient()
+	assert.NoError(t, err)
+
+	// With --no_sum_check, kcl.mod.lock is not created.
+	cmd := NewModAddCmd(kpmcli)
+	cmd.SetArgs([]string{"../helper", "--no_sum_check"})
+	assert.NoError(t, cmd.Execute())
+	assert.NoFileExists(t, lockPath)
+	modFile, err := pkg.LoadModFile(appPath)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"helper"}, modFile.Dependencies.Deps.Keys())
+
+	// Without it, kcl.mod.lock is written as before.
+	cmd = NewModAddCmd(kpmcli)
+	cmd.SetArgs([]string{"../assertions"})
+	assert.NoError(t, cmd.Execute())
+	kclPkg, err := pkg.LoadKclPkgWithOpts(
+		pkg.WithPath(appPath),
+		pkg.WithSettings(kpmcli.GetSettings()),
+	)
+	assert.NoError(t, err)
+	assert.ElementsMatch(t, []string{"helper", "assertions"}, kclPkg.ModFile.Dependencies.Deps.Keys())
+	assert.ElementsMatch(t, []string{"helper", "assertions"}, kclPkg.Dependencies.Deps.Keys())
+	lockFile, err := os.ReadFile(lockPath)
+	assert.NoError(t, err)
+
+	// With --no_sum_check, an existing kcl.mod.lock is not updated either.
+	cmd = NewModAddCmd(kpmcli)
+	cmd.SetArgs([]string{"../difflib", "--no_sum_check"})
+	assert.NoError(t, cmd.Execute())
+	gotLockFile, err := os.ReadFile(lockPath)
+	assert.NoError(t, err)
+	assert.Equal(t, string(lockFile), string(gotLockFile))
+	modFile, err = pkg.LoadModFile(appPath)
+	assert.NoError(t, err)
+	assert.ElementsMatch(t, []string{"helper", "assertions", "difflib"}, modFile.Dependencies.Deps.Keys())
+}
+
 // writeKclPkg writes a KCL package named name into dir, with the given
 // kcl.mod sections appended to its [package] section.
 func writeKclPkg(t *testing.T, dir, name, sections string) {
