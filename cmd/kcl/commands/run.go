@@ -31,6 +31,10 @@ again, e.g. when a Git branch has new commits or an OCI tag has been pushed agai
   # Run a single file and output XML
   kcl run path/to/kcl.k --format xml
 
+  # Run a single file, output YAML to a file and write a Source Map v3 file
+  # that maps the YAML output back to the KCL source
+  kcl run path/to/kcl.k -o path/to/output.yaml --sourcemap path/to/output.yaml.map
+
   # Run multiple files
   kcl run path/to/kcl1.k path/to/kcl2.k
 
@@ -92,6 +96,10 @@ func NewRunCmd() *cobra.Command {
 	}
 
 	appendLangFlags(o, cmd.Flags())
+	// Only 'kcl run' writes the YAML output that a source map describes, so
+	// the flag is not one of the lang flags shared with 'kcl lint'.
+	cmd.Flags().StringVarP(&o.SourcemapOutput, "sourcemap", "m", "",
+		"Specify the file path of a Source Map v3 that maps the YAML output back to the KCL source (yaml format only)")
 
 	return cmd
 }

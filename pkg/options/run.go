@@ -37,6 +37,9 @@ type RunOptions struct {
 	Entries []string
 	// Output is the result output filepath. Default is os.Stdout.
 	Output string
+	// SourcemapOutput is the filepath of the Source Map v3 document that maps
+	// the YAML output back to the KCL source. Empty means no source map.
+	SourcemapOutput string
 	// Settings is the list of kcl setting files including all of the CLI config.
 	Settings []string
 	// Arguments is the list of top level dynamic arguments for the kcl option function, e.g., env="prod"
@@ -162,6 +165,7 @@ func (o *RunOptions) Run() error {
 		client.WithDebug(o.Debug),
 		client.WithStrictRange(o.StrictRangeCheck),
 		client.WithCompileOnly(o.CompileOnly),
+		client.WithSourcemapOutput(o.SourcemapOutput),
 		client.WithLogger(os.Stdout),
 	}
 	if o.ErrorFormat != "" {
@@ -189,7 +193,10 @@ func (o *RunOptions) Run() error {
 	for _, entry := range tempEntries {
 		_ = os.Remove(entry)
 	}
-	return o.writeResult(result)
+	if err := o.writeResult(result); err != nil {
+		return err
+	}
+	return o.writeSourcemap(result)
 }
 
 // Complete completes the options based on the provided arguments.
@@ -328,6 +335,11 @@ func (o *RunOptions) Validate() error {
 	if o.Format != "" && strings.ToLower(o.Format) != Json && strings.ToLower(o.Format) != Yaml && strings.ToLower(o.Format) != Toml && strings.ToLower(o.Format) != Xml {
 		return fmt.Errorf("invalid output format, expected %v, got %v", []string{Json, Yaml, Toml, Xml}, o.Format)
 	}
+	// The source map indexes the lines of the YAML output, so it does not
+	// match the output converted to another format.
+	if o.SourcemapOutput != "" && o.Format != "" && strings.ToLower(o.Format) != Yaml {
+		return fmt.Errorf("cannot specify a source map with the %s output format, the source map only maps the yaml output", o.Format)
+	}
 	for _, setting := range o.Settings {
 		if _, err := os.Stat(setting); err != nil {
 			return fmt.Errorf("failed to load '%s', no such file or directory", setting)
@@ -392,6 +404,20 @@ func (o *RunOptions) writeResult(result *kcl.KCLResultList) error {
 		}
 	}
 	return nil
+}
+
+// writeSourcemap writes the Source Map v3 document that the runtime generated
+// for the YAML output to the SourcemapOutput path. Nothing is written when the
+// runtime generated no document, e.g. for a compile-only run.
+func (o *RunOptions) writeSourcemap(result *kcl.KCLResultList) error {
+	if o.SourcemapOutput == "" || result == nil {
+		return nil
+	}
+	sourcemap := result.GetSourcemap()
+	if sourcemap == "" {
+		return nil
+	}
+	return os.WriteFile(o.SourcemapOutput, []byte(sourcemap), 0644)
 }
 
 // CompileOptionFromCli will parse the kcl options from the cli options.
