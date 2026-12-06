@@ -1,0 +1,5 @@
+[dependencies]
+  [dependencies.dep2]
+    name = "dep2"
+    full_name = "dep2_0.0.1"
+    version = "0.0.1"

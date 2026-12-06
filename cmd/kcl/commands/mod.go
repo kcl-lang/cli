@@ -16,6 +16,9 @@ const (
   # Add dependencies for the current module
   kcl mod add k8s
 
+  # Remove dependencies from the current module
+  kcl mod remove k8s
+
   # Pull external packages to local
   kcl mod pull k8s
 
@@ -69,6 +72,7 @@ func NewModCmd() *cobra.Command {
 
 	cmd.AddCommand(NewModInitCmd(cli))
 	cmd.AddCommand(NewModAddCmd(cli))
+	cmd.AddCommand(NewModRemoveCmd(cli))
 	cmd.AddCommand(NewModPkgCmd(cli))
 	cmd.AddCommand(NewModMetadataCmd(cli))
 	cmd.AddCommand(NewModPushCmd(cli))
