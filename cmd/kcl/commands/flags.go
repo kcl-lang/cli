@@ -27,6 +27,8 @@ func appendLangFlags(o *options.RunOptions, flags *pflag.FlagSet) {
 		"Specify the commit for the Git artifact")
 	flags.StringVarP(&o.Branch, "branch", "b", "",
 		"Specify the branch for the Git artifact")
+	flags.BoolVar(&o.NoCache, "no_cache", false,
+		"Download the OCI or Git artifact again instead of using the copy cached by a previous run")
 	flags.StringVar(&o.Format, "format", "yaml",
 		"Specify the output format (yaml, json, toml, xml). When xml is selected, schema attributes decorated with `@info(type=\"attr\")` are rendered as `name=\"value\"` attributes on the parent element instead of as child elements.")
 	flags.StringVar(&o.ErrorFormat, "error_format", "",

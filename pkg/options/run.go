@@ -75,6 +75,9 @@ type RunOptions struct {
 	Commit string
 	// Branch is the package branch of the Git artifact.
 	Branch string
+	// NoCache denotes downloading the remote (OCI or Git) package again
+	// instead of reusing the copy cached by a previous run.
+	NoCache bool
 	// CompileOnly is used to check a local package and all of its dependencies for errors.
 	CompileOnly bool
 	// Format is the output type, e.g., Json, Yaml, Toml etc. Default is Yaml.
@@ -163,6 +166,11 @@ func (o *RunOptions) Run() error {
 	}
 	if o.ErrorFormat != "" {
 		opts = append(opts, client.WithErrorFormat(o.ErrorFormat))
+	}
+	// Only opt out explicitly: without the flag, kpm caches remote packages
+	// unless the KPM_RUN_NO_CACHE environment variable is set.
+	if o.NoCache {
+		opts = append(opts, client.WithRunNoCache())
 	}
 
 	if o.ModSpec != nil {

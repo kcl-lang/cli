@@ -92,3 +92,25 @@ func TestAppendLangFlags_CommaSafeValues(t *testing.T) {
 		})
 	}
 }
+
+// TestAppendLangFlags_NoCache verifies that 'kcl run' and 'kcl lint' only
+// skip the cache of remote packages when --no_cache is given.
+func TestAppendLangFlags_NoCache(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{args: nil, want: false},
+		{args: []string{"--no_cache"}, want: true},
+	} {
+		o := options.NewRunOptions()
+		flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+		appendLangFlags(o, flags)
+		if err := flags.Parse(tc.args); err != nil {
+			t.Fatalf("Parse(%v) returned error: %v", tc.args, err)
+		}
+		if o.NoCache != tc.want {
+			t.Errorf("Parse(%v) set NoCache = %v, want %v", tc.args, o.NoCache, tc.want)
+		}
+	}
+}

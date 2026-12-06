@@ -11,6 +11,10 @@ const (
 	runDesc = `This command runs the kcl code and displays the output. 'kcl run' takes multiple input for arguments.
 
 For example, 'kcl run path/to/kcl.k' will run the file named path/to/kcl.k 
+
+Remote OCI and Git packages are kept in the module cache and reused by later runs
+of the same reference. Use '--no_cache' or set KPM_RUN_NO_CACHE=1 to download them
+again, e.g. when a Git branch has new commits or an OCI tag has been pushed again.
 `
 	runExample = `  # Run the current package
   kcl run
@@ -41,6 +45,9 @@ For example, 'kcl run path/to/kcl.k' will run the file named path/to/kcl.k
 
   # Run remote module from Git with branch repo by flag
   kcl run --git https://github.com/kcl-lang/flask-demo-kcl-manifests --branch main
+
+  # Run remote module from Git with branch repo by flag, downloading it again instead of using the cache
+  kcl run --git https://github.com/kcl-lang/flask-demo-kcl-manifests --branch main --no_cache
 
   # Run remote module from Git with branch repo by flag with ssh url
   kcl run --git ssh://github.com/kcl-lang/flask-demo-kcl-manifests --branch main
