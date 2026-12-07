@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 	"kcl-lang.io/kpm/pkg/client"
 	"kcl-lang.io/kpm/pkg/reporter"
@@ -8,6 +10,10 @@ import (
 
 const (
 	registryLogoutDesc = `This command can be used to logout from the current registry.
+
+It also removes the record of the credential provider that the registry was
+logged in with (see 'kcl registry login --help'), so that the commands no
+longer get credentials for the registry from the provider.
 `
 	registryLogoutExample = `  # Logout the registry
   kcl registry logout docker.io
@@ -26,6 +32,10 @@ func NewRegistryLogoutCmd(cli *client.KpmClient) *cobra.Command {
 			err := cli.LogoutOci(registry)
 			if err != nil {
 				return err
+			}
+			err = credentialProviderStore(cli).Delete(registry)
+			if err != nil {
+				return fmt.Errorf("failed to remove the credential provider of '%s': %w", registry, err)
 			}
 			reporter.ReportMsgTo("Logout Succeeded", cli.GetLogWriter())
 			return nil

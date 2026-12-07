@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"path/filepath"
+
 	"github.com/spf13/cobra"
+	"kcl-lang.io/kpm/pkg/auth"
 	"kcl-lang.io/kpm/pkg/client"
 	"kcl-lang.io/kpm/pkg/reporter"
 )
@@ -16,10 +19,17 @@ const (
   kcl registry logout`
 )
 
+// credentialProviderFile is the file, next to the credentials file of kpm,
+// that maps each registry to the credential provider it was logged in with.
+// kpm reads it from the same place when it connects to a registry, see
+// downloader.CredStore.Resolver.
+const credentialProviderFile = "providers.json"
+
 var (
 	username          string
 	password          string
 	passwordFromStdin bool
+	providerName      string
 )
 
 // NewModCmd returns the mod command.
@@ -48,4 +58,13 @@ func NewRegistryCmd() *cobra.Command {
 	cmd.AddCommand(NewRegistryLogoutCmd(cli))
 
 	return cmd
+}
+
+// credentialProviderStore returns the store that maps each registry to the
+// credential provider it was logged in with. When kpm connects to a registry
+// that has a provider there, it gets a new credential from the provider
+// instead of the one stored at login.
+func credentialProviderStore(cli *client.KpmClient) *auth.ProviderStore {
+	credentialsFile := cli.GetSettings().CredentialsFile
+	return auth.OpenProviderStore(filepath.Join(filepath.Dir(credentialsFile), credentialProviderFile))
 }
