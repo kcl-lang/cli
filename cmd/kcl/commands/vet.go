@@ -32,6 +32,13 @@ const (
   # Validate the JSON data using the kcl code with the schema name
   kcl vet data.json code.k -s Schema
 
+  # Validate the JSON data read from stdin using the kcl code
+  cat data.json | kcl vet - code.k
+
+  # Validate the JSON data assigned to the attribute 'person', which the kcl
+  # code can refer to, e.g. 'assert person.age >= 18'
+  kcl vet data.json code.k -s Person -a person
+
   # Validate and output results as JSON for CI/CD integration
   kcl vet data.json code.k --output json
 
@@ -108,8 +115,8 @@ func NewVetCmd() *cobra.Command {
 	cmd.Args = cobra.ExactArgs(2)
 	cmd.Flags().StringVarP(&o.Schema, "schema", "s", "",
 		"Specify the validate schema.")
-	cmd.Flags().StringVarP(&o.Schema, "attribute_name", "a", "",
-		"Specify the validate config attribute name.")
+	cmd.Flags().StringVarP(&o.AttributeName, "attribute_name", "a", "",
+		"Specify the validate config attribute name, i.e. the name of the attribute that the data is assigned to, which the kcl code can refer to.")
 	cmd.Flags().StringVar(&o.Format, "format", "",
 		"Specify the validate data format. e.g., yaml, json. Default is json")
 	// StringArrayVar (not StringSlice) keeps the value of a single flag
@@ -129,31 +136,16 @@ func doValidate(dataFile, codeFile string, o *VetOptions) error {
 		return outputResult(o.Output, false, "", err)
 	}
 	if dataFile == "-" {
-		// Read data from stdin. The high-level helper does not yet
-		// surface external packages, but for parity with the file
-		// path we still rely on the gRPC `ValidateCode` endpoint so
-		// the schema selection matches the user's expectations.
+		// Read data from stdin.
 		input, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return outputResult(o.Output, false, "", err)
 		}
-		code, err := os.ReadFile(codeFile)
-		if err != nil {
-			return outputResult(o.Output, false, "", err)
-		}
-		svc := kcl.Service()
-		resp, err := svc.ValidateCode(&gpyrpc.ValidateCodeArgs{
-			Datafile:      string(input),
-			Code:          string(code),
-			Schema:        o.Schema,
-			AttributeName: o.AttributeName,
-			Format:        o.Format,
-			ExternalPkgs:  externalPkgs,
-		})
+		ok, errMsg, err := validateData("", string(input), codeFile, o, externalPkgs)
 		if err != nil {
 			return outputResult(o.Output, false, err.Error(), nil)
 		}
-		return outputResult(o.Output, resp.Success, resp.ErrMessage, nil)
+		return outputResult(o.Output, ok, errMsg, nil)
 	}
 	// Read data from files.
 	dataFiles, err := fs.ExpandInputFiles([]string{dataFile}, false)
@@ -161,7 +153,7 @@ func doValidate(dataFile, codeFile string, o *VetOptions) error {
 		return outputResult(o.Output, false, "", err)
 	}
 	for _, dataFile := range dataFiles {
-		ok, errMsg, err := validateFile(dataFile, codeFile, o, externalPkgs)
+		ok, errMsg, err := validateData(dataFile, "", codeFile, o, externalPkgs)
 		if err != nil {
 			return outputResult(o.Output, false, "", err)
 		}
@@ -172,10 +164,14 @@ func doValidate(dataFile, codeFile string, o *VetOptions) error {
 	return outputResult(o.Output, true, "", nil)
 }
 
-func validateFile(dataFile, codeFile string, o *VetOptions, externalPkgs []*gpyrpc.ExternalPkg) (ok bool, errMsg string, err error) {
+// validateData validates the data against the kcl code in codeFile. The data
+// is read from dataFile, or given by data when dataFile is empty, e.g. when it
+// is read from stdin.
+func validateData(dataFile, data, codeFile string, o *VetOptions, externalPkgs []*gpyrpc.ExternalPkg) (ok bool, errMsg string, err error) {
 	svc := kcl.Service()
 	resp, err := svc.ValidateCode(&gpyrpc.ValidateCodeArgs{
 		Datafile:      dataFile,
+		Data:          data,
 		File:          codeFile,
 		Schema:        o.Schema,
 		AttributeName: o.AttributeName,
