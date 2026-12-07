@@ -2,15 +2,12 @@ package cmd
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"kcl-lang.io/kpm/pkg/client"
 	"kcl-lang.io/kpm/pkg/env"
-	"kcl-lang.io/kpm/pkg/errors"
-	"kcl-lang.io/kpm/pkg/opt"
 	pkg "kcl-lang.io/kpm/pkg/package"
 	"kcl-lang.io/kpm/pkg/reporter"
 )
@@ -108,6 +105,7 @@ func ModAdd(cli *client.KpmClient, args []string) error {
 	}()
 
 	cli.SetInsecureSkipTLSverify(insecureSkipTLSverify)
+	cli.SetNoSumCheck(noSumCheck)
 
 	pwd, err := os.Getwd()
 
@@ -160,137 +158,4 @@ func ModAdd(cli *client.KpmClient, args []string) error {
 		return err
 	}
 	return nil
-}
-
-// parseAddOptions will parse the user cli inputs.
-func parseAddOptions(cli *client.KpmClient, localPath string, args []string) (*opt.AddOptions, error) {
-	// parse the CLI command with the following style
-	// kcl mod add <package>
-	// kcl mod add <package>:<version>
-	// kcl mod add /path/to/xxx
-	// kcl mod add https://xxx/xxx --tag 0.0.1
-	// kcl mod add oci://xxx/xxx --tag 0.0.1
-	//
-	// kcl mod add --git https://xxx/xxx --tag 0.0.1
-	// kcl mod add <sub_package> --git https://xxx/xxx --tag 0.0.1
-	// kcl mod add --oci https://xxx/xxx --tag 0.0.1
-	// kcl mod add <sub_package> --oci https://xxx/xxx --tag 0.0.1
-	// kcl mod add --path /path/to/xxx
-	// kcl mod add <sub_package> --path /path/to/xxx
-	if len(git) != 0 {
-		gitUrl, err := url.Parse(git)
-		if err != nil {
-			return nil, err
-		}
-		gitOpts := opt.NewGitOptionsFromUrl(gitUrl)
-		if gitOpts == nil {
-			return nil, fmt.Errorf("invalid git url '%s'", git)
-		}
-		gitOpts.Tag = tag
-		gitOpts.Commit = commit
-		gitOpts.Branch = branch
-		// Git sub package.
-		if len(args) > 0 {
-			gitOpts.Package = args[len(args)-1]
-		}
-		return &opt.AddOptions{
-			LocalPath:    localPath,
-			RegistryOpts: opt.RegistryOptions{Git: gitOpts},
-			NoSumCheck:   noSumCheck,
-			NewPkgName:   rename,
-		}, nil
-	} else if len(oci) != 0 {
-		ociUrl, err := url.Parse(oci)
-		if err != nil {
-			return nil, err
-		}
-		ociOpts := opt.NewOciOptionsFromUrl(ociUrl)
-		if ociOpts == nil {
-			return nil, fmt.Errorf("invalid oci url '%s'", oci)
-		}
-		ociOpts.Tag = tag
-		// OCI sub package
-		if len(args) > 0 {
-			ociOpts.Package = args[len(args)-1]
-		}
-		return &opt.AddOptions{
-			LocalPath:    localPath,
-			RegistryOpts: opt.RegistryOptions{Oci: ociOpts},
-			NoSumCheck:   noSumCheck,
-			NewPkgName:   rename,
-		}, nil
-	} else if len(path) != 0 {
-		pathUrl, err := url.Parse(path)
-		if err != nil {
-			return nil, err
-		}
-		pathOpts, err := opt.NewLocalOptionsFromUrl(pathUrl)
-		if err != (*reporter.KpmEvent)(nil) {
-			return nil, err
-		}
-		// Local path sub package
-		if len(args) > 0 {
-			pathOpts.Package = args[len(args)-1]
-		}
-		return &opt.AddOptions{
-			LocalPath:    localPath,
-			RegistryOpts: opt.RegistryOptions{Local: pathOpts},
-			NoSumCheck:   noSumCheck,
-			NewPkgName:   rename,
-		}, nil
-	} else {
-		localPkg, err := parseLocalPathOptions(args)
-		pkgSource := argsGet(args, 0)
-		if err != (*reporter.KpmEvent)(nil) {
-			// parse url and ref
-			regOpt, err := opt.NewRegistryOptionsFrom(pkgSource, cli.GetSettings())
-			if err != nil {
-				return nil, err
-			}
-
-			if regOpt.Git != nil {
-				regOpt.Git.Tag = tag
-				regOpt.Git.Commit = commit
-				regOpt.Git.Branch = branch
-			} else if regOpt.Oci != nil && len(tag) != 0 {
-				regOpt.Oci.Tag = tag
-			} else if regOpt.Registry != nil && len(tag) != 0 {
-				if regOpt.Registry.Tag == "" {
-					regOpt.Registry.Tag = tag
-				}
-			}
-
-			return &opt.AddOptions{
-				LocalPath:    localPath,
-				RegistryOpts: *regOpt,
-				NoSumCheck:   noSumCheck,
-				NewPkgName:   rename,
-			}, nil
-		} else {
-			return &opt.AddOptions{
-				LocalPath:    localPath,
-				RegistryOpts: *localPkg,
-				NoSumCheck:   noSumCheck,
-				NewPkgName:   rename,
-			}, nil
-		}
-	}
-}
-
-// parseLocalPathOptions will parse the local path information from user cli inputs.
-func parseLocalPathOptions(args []string) (*opt.RegistryOptions, *reporter.KpmEvent) {
-	localPath := argsGet(args, 0)
-	if localPath == "" {
-		return nil, reporter.NewErrorEvent(reporter.PathIsEmpty, errors.PathIsEmpty)
-	}
-	// check if the local path exists.
-	if _, err := os.Stat(localPath); os.IsNotExist(err) {
-		return nil, reporter.NewErrorEvent(reporter.LocalPathNotExist, err)
-	} else {
-		return &opt.RegistryOptions{
-			Local: &opt.LocalOptions{
-				Path: localPath,
-			},
-		}, nil
-	}
 }
