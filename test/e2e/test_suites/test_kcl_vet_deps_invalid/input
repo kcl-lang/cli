@@ -1,0 +1,1 @@
+kcl vet data.json schema.k --deps
