@@ -10,6 +10,37 @@ import (
 	"kcl-lang.io/cli/pkg/plugin"
 )
 
+const (
+	pluginDesc = `This command manages the plugins of the KCL CLI.
+
+A plugin is an executable in a directory of the PATH environment variable
+whose name starts with 'kcl-'. When the first argument is not a built-in
+command, a KCL file or an existing path, 'kcl' runs the plugin named by the
+arguments, e.g. 'kcl foo bar' runs 'kcl-foo-bar', or 'kcl-foo' with the
+argument 'bar' when there is no 'kcl-foo-bar'. A dash inside an argument
+stands for an underscore in the plugin name, so 'kcl foo-bar' runs
+'kcl-foo_bar'.
+`
+	pluginExample = `  # List all the plugins
+  kcl plugin list`
+)
+
+// NewPluginCmd returns the plugin command. The plugins are looked up by the
+// pluginHandler, the same as for the commands run by bootstrapCmdPlugin.
+func NewPluginCmd(pluginHandler *plugin.DefaultPluginHandler) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:          "plugin",
+		Short:        "KCL plugin management",
+		Long:         pluginDesc,
+		Example:      pluginExample,
+		SilenceUsage: true,
+	}
+
+	cmd.AddCommand(NewPluginListCmd(pluginHandler))
+
+	return cmd
+}
+
 // isFileOrDir checks if the given path is an existing file or directory
 func isFileOrDir(path string) bool {
 	info, err := os.Stat(path)

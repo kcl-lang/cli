@@ -49,15 +49,15 @@
 //
 // ```
 //
-// #### Plugin Commands (Not yet implemented)
+// #### Plugin Commands
 //
 // ```
 // kcl
 //
-//	plugin install     install one or more kcl command plugins
+//	plugin install     install one or more kcl command plugins (Not yet implemented)
 //	plugin list        list installed command plugins
-//	plugin uninstall   uninstall one or more command plugins
-//	plugin update      update one or more command plugins
+//	plugin uninstall   uninstall one or more command plugins (Not yet implemented)
+//	plugin update      update one or more command plugins (Not yet implemented)
 //
 // ```
 //
@@ -118,6 +118,10 @@ func NewWithNameAndCommands(name string, commands []*cobra.Command) *cobra.Comma
 		},
 	}
 
+	// The same handler looks up the plugins to run them and to list them
+	// with 'kcl plugin list'.
+	pluginHandler := plugin.NewDefaultPluginHandler([]string{cmdName})
+
 	// Default commands
 	defaultCommands := []*cobra.Command{
 		// Language commands
@@ -133,6 +137,8 @@ func NewWithNameAndCommands(name string, commands []*cobra.Command) *cobra.Comma
 		// Module & Registry commands
 		NewModCmd(),
 		NewRegistryCmd(),
+		// Plugin commands
+		NewPluginCmd(pluginHandler),
 		// Server command
 		NewServerCmd(),
 		// Version command
@@ -150,7 +156,7 @@ func NewWithNameAndCommands(name string, commands []*cobra.Command) *cobra.Comma
 	}
 
 	// Plugin commands e.g. kcl language server for kcl-language-server
-	bootstrapCmdPlugin(cmd, plugin.NewDefaultPluginHandler([]string{cmdName}))
+	bootstrapCmdPlugin(cmd, pluginHandler)
 
 	return cmd
 }
