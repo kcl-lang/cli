@@ -1,0 +1,1 @@
+kcl registry login localhost:5001 --provider gcp -u test -p 1234

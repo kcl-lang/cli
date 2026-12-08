@@ -1,0 +1,1 @@
+cannot use --username, --password or --password-stdin with the 'gcp' credential provider, which provides the credential

@@ -106,3 +106,4 @@ kcl run ./examples/kubernetes.k
 ## 更多资源
 
 - [KCL 网站](https://kcl-lang.io)
+- [使用凭据提供方（如 GCP Workload Identity）登录 OCI Registry](docs/registry-credential-providers.md)
