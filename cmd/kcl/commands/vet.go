@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/acarl005/stripansi"
 	"github.com/spf13/cobra"
 	"kcl-lang.io/cli/pkg/fs"
+	"kcl-lang.io/cli/pkg/options"
 	"kcl-lang.io/kcl-go/pkg/kcl"
 	"kcl-lang.io/kcl-go/pkg/spec/gpyrpc"
 	"kcl-lang.io/kcl-go/pkg/tools/validate"
@@ -22,6 +24,11 @@ import (
 
 const (
 	vetDesc = `This command validates the data file using the kcl code.
+
+The kcl code can import the external packages given by '--external'. With
+'--deps', it can also import the dependencies declared in the kcl.mod of its
+package, which are resolved as 'kcl run' resolves them: the dependencies that
+are not cached yet are downloaded, and kcl.mod.lock is updated.
 `
 	vetExample = `  # Validate the JSON data using the kcl code
   kcl vet data.json code.k
@@ -43,7 +50,11 @@ const (
   kcl vet data.json code.k --output json
 
   # Validate against a schema that imports an external KCL package
-  kcl vet data.yaml schema.k -E my_pkg=./vendor/my_pkg`
+  kcl vet data.yaml schema.k -E my_pkg=./vendor/my_pkg
+
+  # Validate against a schema that imports the dependencies declared in the
+  # kcl.mod of its package, e.g. k8s added by 'kcl mod add k8s'
+  kcl vet data.yaml schema.k --deps`
 )
 
 // externalPackageEntryDelimiter is the separator used inside a single
@@ -64,6 +75,9 @@ type VetOptions struct {
 	// so this CLI stays buildable against any released version of
 	// kcl-go that already ships the stable gRPC schema.
 	ExternalPackagesRaw []string
+	// Deps denotes resolving the dependencies declared in the kcl.mod of the
+	// package that contains the kcl code, so that the code can import them.
+	Deps bool
 	// Output specifies the output format: "text" (default) or "json"
 	Output string
 }
@@ -124,6 +138,8 @@ func NewVetCmd() *cobra.Command {
 	// https://github.com/kcl-lang/cli/issues/232.
 	cmd.Flags().StringArrayVarP(&o.ExternalPackagesRaw, "external", "E", []string{},
 		"Specify the mapping of package name and path where the package is located, e.g. my_pkg=./vendor/my_pkg")
+	cmd.Flags().BoolVar(&o.Deps, "deps", false,
+		"Resolve the dependencies declared in the kcl.mod of the package that contains the kcl code, so that the code can import them. A package given by --external takes precedence over a dependency with the same name")
 	cmd.Flags().StringVar(&o.Output, "output", "text",
 		"Specify the output format. e.g., text, json. Default is text")
 
@@ -134,6 +150,15 @@ func doValidate(dataFile, codeFile string, o *VetOptions) error {
 	externalPkgs, err := parseExternalPackages(o.ExternalPackagesRaw)
 	if err != nil {
 		return outputResult(o.Output, false, "", err)
+	}
+	if o.Deps {
+		// Keep the messages of the dependency downloads out of the JSON
+		// result, which is the only output on stdout.
+		quiet := strings.ToLower(o.Output) == "json"
+		externalPkgs, err = appendModDeps(codeFile, externalPkgs, quiet)
+		if err != nil {
+			return outputResult(o.Output, false, "", err)
+		}
 	}
 	if dataFile == "-" {
 		// Read data from stdin.
@@ -218,6 +243,39 @@ func parseExternalPackages(raw []string) ([]*gpyrpc.ExternalPkg, error) {
 		return nil, nil
 	}
 	return out, nil
+}
+
+// appendModDeps resolves the dependencies declared in the kcl.mod of the
+// package that contains codeFile, the way 'kcl run' does, and appends them
+// to externalPkgs. A package given by --external, i.e. already in
+// externalPkgs, takes precedence over a dependency with the same name.
+// Nothing is appended when no kcl.mod is found for codeFile, or when
+// codeFile does not exist, which the validation reports.
+func appendModDeps(codeFile string, externalPkgs []*gpyrpc.ExternalPkg, quiet bool) ([]*gpyrpc.ExternalPkg, error) {
+	if !fs.FileExists(codeFile) {
+		return externalPkgs, nil
+	}
+	// kpm does not look for the kcl.mod above the working directory when
+	// the path is relative, e.g. for 'person.k' in a subdirectory of the
+	// package, so look it up from the absolute path.
+	codePath, err := filepath.Abs(codeFile)
+	if err != nil {
+		return nil, err
+	}
+	depsOpt, err := options.LoadDepsFrom(codePath, quiet)
+	if err != nil {
+		return nil, err
+	}
+	given := make(map[string]bool, len(externalPkgs))
+	for _, pkg := range externalPkgs {
+		given[pkg.PkgName] = true
+	}
+	for _, dep := range depsOpt.ExternalPkgs {
+		if !given[dep.PkgName] {
+			externalPkgs = append(externalPkgs, dep)
+		}
+	}
+	return externalPkgs, nil
 }
 
 // outputResult outputs the validation result in the specified format.
