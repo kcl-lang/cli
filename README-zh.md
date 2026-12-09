@@ -107,3 +107,4 @@ kcl run ./examples/kubernetes.k
 
 - [KCL 网站](https://kcl-lang.io)
 - [使用凭据提供方（如 GCP Workload Identity）登录 OCI Registry](docs/registry-credential-providers.md)
+- [使用 `kcl test --coverage` 统计测试覆盖率并上传到 Codecov 或 Coveralls](docs/test-coverage.md)

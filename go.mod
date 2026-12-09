@@ -8,11 +8,11 @@ require (
 	github.com/onsi/gomega v1.44.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
-	kcl-lang.io/kcl-go v0.13.3
+	kcl-lang.io/kcl-go v0.13.4
 	kcl-lang.io/kcl-openapi v0.12.1
 	kcl-lang.io/kcl-plugin v0.11.0
 	kcl-lang.io/kpm v0.13.3
-	kcl-lang.io/lib v0.13.3
+	kcl-lang.io/lib v0.13.4
 )
 
 require (
@@ -55,7 +55,7 @@ require (
 	github.com/containers/ocicrypt v1.3.2 // indirect
 	github.com/dchest/siphash v1.2.3 // indirect
 	github.com/distribution/reference v0.6.0 // indirect
-	github.com/ebitengine/purego v0.11.2 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/elliotchance/orderedmap/v2 v2.7.0 // indirect
 	github.com/emicklei/proto v1.14.3 // indirect
 	github.com/envoyproxy/go-control-plane/envoy v1.37.0 // indirect

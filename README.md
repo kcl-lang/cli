@@ -120,6 +120,7 @@ kcl run ./examples/kubernetes.k
 
 - [KCL Website](https://kcl-lang.io)
 - [Log in to OCI registries with credential providers, e.g. GCP Workload Identity](docs/registry-credential-providers.md)
+- [Measure the test coverage with `kcl test --coverage` and upload it to Codecov or Coveralls](docs/test-coverage.md)
 
 
 ## License
