@@ -189,3 +189,106 @@ func TestTestCmdCoverprofileWriteError(t *testing.T) {
 	// The results are reported before the profile is written.
 	assert.Contains(t, out, "PASS: 2/2\n")
 }
+
+// evalOnceCounterCode has a schema instance at the top level and a lambda that
+// changes the instance it gets in place.
+const evalOnceCounterCode = `schema Counter:
+    n: int = 0
+
+counter = Counter {}
+
+bump = lambda c: Counter {
+    c.n = c.n + 1
+    c
+}
+`
+
+// writeEvalOnceTestPkg writes a KCL package into dir, with evalOnceCounterCode
+// in main.k and testCode in main_test.k. It returns dir.
+func writeEvalOnceTestPkg(t *testing.T, dir, testCode string) string {
+	t.Helper()
+	writeKclPkg(t, dir, "app", "")
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "main.k"), []byte(evalOnceCounterCode), 0644))
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "main_test.k"), []byte(testCode), 0644))
+	return dir
+}
+
+func TestTestCmdEvalOnce(t *testing.T) {
+	// Both cases change the top-level counter in place.
+	testCode := `test_first_bump = lambda {
+    assert bump(counter).n == 1, "n is {}".format(counter.n)
+}
+
+test_second_bump = lambda {
+    assert bump(counter).n == 1, "n is {}".format(counter.n)
+}
+`
+	t.Chdir(writeEvalOnceTestPkg(t, filepath.Join(t.TempDir(), "app"), testCode))
+
+	// The package is evaluated again for each case, so each case gets a
+	// counter of its own.
+	out, err := executeTestCmd(t)
+	assert.NoError(t, err)
+	assert.Contains(t, out, "PASS: 2/2\n")
+
+	// The package is evaluated once, so the second case sees the counter
+	// that the first case changed.
+	out, err = executeTestCmd(t, "--eval-once")
+	assert.Error(t, err)
+	assert.Contains(t, out, "test_first_bump: PASS")
+	assert.Contains(t, out, "test_second_bump: FAIL")
+	assert.Contains(t, out, "n is 2")
+	assert.Contains(t, out, "PASS: 1/2\nFAIL: 1/2\n")
+}
+
+func TestTestCmdEvalOnceAfterFailedCase(t *testing.T) {
+	// The first case changes the counter and then fails.
+	testCode := `test_bump_then_fail = lambda {
+    assert bump(counter).n == 1
+    assert False, "fails after the bump"
+}
+
+test_counter_is_fresh = lambda {
+    assert counter.n == 0, "n is {}".format(counter.n)
+}
+`
+	t.Chdir(writeEvalOnceTestPkg(t, filepath.Join(t.TempDir(), "app"), testCode))
+
+	// A case that fails hands the next case a freshly evaluated package, so
+	// the results are the same as without --eval-once.
+	for _, args := range [][]string{{}, {"--eval-once"}} {
+		out, err := executeTestCmd(t, args...)
+		assert.Error(t, err, args)
+		assert.Contains(t, out, "test_bump_then_fail: FAIL", args)
+		assert.Contains(t, out, "fails after the bump", args)
+		assert.Contains(t, out, "test_counter_is_fresh: PASS", args)
+		assert.Contains(t, out, "PASS: 1/2\nFAIL: 1/2\n", args)
+	}
+}
+
+func TestTestCmdEvalOnceCoverage(t *testing.T) {
+	t.Chdir(writeCoverageTestPkg(t, filepath.Join(t.TempDir(), "app"), coverageTestCode))
+	profile := filepath.Join(t.TempDir(), "coverage.lcov")
+	evalOnceProfile := filepath.Join(t.TempDir(), "coverage.lcov")
+
+	out, err := executeTestCmd(t, "--coverprofile", profile)
+	assert.NoError(t, err)
+	evalOnceOut, err := executeTestCmd(t, "--eval-once", "--coverprofile", evalOnceProfile)
+	assert.NoError(t, err)
+
+	// The coverage of an evaluation shared by the cases only differs in the
+	// main file that the test tool generates to call them, which is left out
+	// of the report and the profile. So both are the same as without
+	// --eval-once.
+	assert.Contains(t, evalOnceOut, "PASS: 2/2\nCoverage: 91.7% (11/12) lines\n")
+	_, report, _ := strings.Cut(out, "\nCoverage: ")
+	_, evalOnceReport, _ := strings.Cut(evalOnceOut, "\nCoverage: ")
+	assert.Equal(t, report, evalOnceReport)
+
+	lcov, err := os.ReadFile(profile)
+	assert.NoError(t, err)
+	evalOnceLcov, err := os.ReadFile(evalOnceProfile)
+	assert.NoError(t, err)
+	assert.Equal(t, string(lcov), string(evalOnceLcov))
+	assert.NotContains(t, string(evalOnceLcov), "_kcl_test_")
+}

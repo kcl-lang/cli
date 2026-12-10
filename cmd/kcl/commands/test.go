@@ -31,6 +31,15 @@ and the results are followed by the percentage of the executable lines that
 were covered, in total and for each file. '--coverprofile <file>' also writes
 the coverage to the file as an LCOV tracefile, which coverage services such as
 Codecov and Coveralls and the coverage views of editors read.
+
+By default, each package is evaluated again for every test case. With
+'--eval-once', each package is evaluated once and all of its test cases run in
+that evaluation, which saves the time of evaluating expensive top-level values
+for every case. The cases then share the values of the package: a case that
+passes after changing one in place, e.g. an attribute of a schema instance it
+got as a lambda argument, changes what the cases after it see. A case that
+fails hands the next case a freshly evaluated package. The duration of a case
+then leaves out the evaluation of the package.
 `
 	testExample = `  # Test whole current package recursively
   kcl test ./...
@@ -48,7 +57,10 @@ Codecov and Coveralls and the coverage views of editors read.
   kcl test ./... --coverage
 
   # Test and write the line coverage to an LCOV tracefile
-  kcl test ./... --coverprofile coverage.lcov`
+  kcl test ./... --coverprofile coverage.lcov
+
+  # Test and evaluate each package once for all of its test cases
+  kcl test ./... --eval-once`
 )
 
 // NewTestCmd returns the test command.
@@ -87,6 +99,8 @@ func NewTestCmd() *cobra.Command {
 		"Record the lines that the tests run and print the line coverage after the test results.")
 	flags.StringVar(&coverProfile, "coverprofile", "",
 		"Write the line coverage to this file as an LCOV tracefile. Implies --coverage.")
+	flags.BoolVar(&o.EvalOnce, "eval-once", false,
+		"Evaluate each package once and run all of its test cases in that evaluation, instead of evaluating the package again for every case. The cases share the values of the package.")
 	appendRunnerFlags(runOpts, flags)
 
 	return cmd
