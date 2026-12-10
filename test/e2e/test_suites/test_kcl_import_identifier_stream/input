@@ -1,0 +1,1 @@
+kcl import stream.yaml -i apps -o -

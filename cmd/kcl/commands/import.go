@@ -38,6 +38,9 @@ Input can be a local file path or an HTTP/HTTPS URL.
   # Generate KCL models from TOML
   kcl import data.toml
 
+  # Generate KCL models from JSON and assign the data to the name 'config'
+  kcl import data.json -i config
+
   # Generate KCL models from JSON Schema
   kcl import -m jsonschema schema.json
 
@@ -81,8 +84,9 @@ func NewImportCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&o.ModelPackage, "package", "p", "models",
 		"The package to save the models. Default is models")
 	cmd.Flags().StringVarP(&o.DataIdentifier, "identifier", "i", "",
-		"Assign the imported data to this top-level KCL name (e.g. 'myData = { ... }'). "+
-			"Only applies to data modes (json, yaml, toml).")
+		"Assign the imported data to this top-level KCL name (e.g. 'myData = { ... }'); "+
+			"for a YAML stream of several documents, the list of the documents. "+
+			"Only applies to data (json, yaml and toml modes, and data files in the auto mode).")
 
 	return cmd
 }

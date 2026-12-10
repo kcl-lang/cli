@@ -27,10 +27,11 @@ type ImportOptions struct {
 	ModelPackage   string
 	Recursive      bool
 	// DataIdentifier, when non-empty, assigns the imported data to this
-	// top-level KCL name (e.g. `myData = { ... }`). Only meaningful for
-	// data-emitting modes (json, yaml, toml, auto-detected data files);
-	// schema modes ignore it because they emit `schema Foo: ...`
-	// declarations rather than a free-standing dict literal.
+	// top-level KCL name: `myData = { ... }` for a document, and the list
+	// of the documents for a YAML stream of several documents. Only
+	// meaningful for data (json, yaml and toml modes, and the files that the
+	// auto mode converts as data); schemas are generated as without it,
+	// because they are `schema Foo: ...` declarations rather than data.
 	DataIdentifier string
 }
 
@@ -160,106 +161,107 @@ func (o *ImportOptions) Run() error {
 			if _, err := os.Stat(outputFile); err == nil && !o.Force {
 				return fmt.Errorf("output file already exist, use --force to overwrite: %s", outputFile)
 			}
-			outputWriter, err := os.Create(outputFile)
-			if err != nil {
-				return fmt.Errorf("failed to create output file: %s", outputFile)
-			}
-			if err := o.writeGenKcl(outputWriter, p, opts); err != nil {
+			// Generate the code before the output file is created, so that a
+			// file that cannot be converted leaves no empty output file.
+			var code bytes.Buffer
+			if err := o.writeGenKcl(&code, p, opts); err != nil {
 				return err
+			}
+			if err := os.WriteFile(outputFile, code.Bytes(), 0644); err != nil {
+				return fmt.Errorf("failed to create output file: %s", outputFile)
 			}
 		}
 	}
 	return nil
 }
 
-// writeGenKcl generates KCL source for the given input file and writes it to
-// w. When DataIdentifier is set and the resolved mode emits a free-standing
-// data literal (JSON / YAML / TOML), the literal is wrapped in
-// `<DataIdentifier> = { ... }` so the result can be referenced from other
-// KCL files. Schema-producing modes (jsonschema, gostruct, ...) bypass the
-// wrapping because their output contains `schema ...:` declarations that
-// cannot be assigned to a name.
+const (
+	// yamlStreamImport, yamlStreamItems and yamlStreamOutput are the lines
+	// of the code that gen.GenKcl generates for a YAML stream of several
+	// documents, which assigns the documents to 'items' and writes them out
+	// as a YAML stream.
+	yamlStreamImport = "import manifests\n"
+	yamlStreamItems  = "items = "
+	yamlStreamOutput = "manifests.yaml_stream(items)\n"
+)
+
+// writeGenKcl generates the KCL code for the input file and writes it to w.
+// With DataIdentifier, the data of a JSON, YAML or TOML file is assigned to
+// that name, so that other KCL files can refer to it, see assignData. The
+// schema modes (jsonschema, gostruct, ...) and the files that the auto mode
+// converts to schemas, e.g. a JSON Schema next to a data file, are left as
+// they are, because their code declares schemas rather than data.
 func (o *ImportOptions) writeGenKcl(w io.Writer, input string, opts *gen.GenKclOptions) error {
-	wrap := o.shouldWrapData()
-	if !wrap {
+	mode := strings.ToLower(o.Mode)
+	if o.DataIdentifier == "" || (mode != Json && mode != Yaml && mode != Toml && mode != Auto) {
 		return gen.GenKcl(w, input, nil, opts)
 	}
 	var buf bytes.Buffer
 	if err := gen.GenKcl(&buf, input, nil, opts); err != nil {
 		return err
 	}
-	wrapped, err := wrapDataLiteral(buf.String(), o.DataIdentifier)
-	if err != nil {
-		return err
+	code, ok := assignData(buf.String(), o.DataIdentifier)
+	if !ok && mode != Auto {
+		return fmt.Errorf("kcl import: data literal not found in generated source")
 	}
-	_, err = w.Write([]byte(wrapped))
+	_, err := io.WriteString(w, code)
 	return err
 }
 
-// shouldWrapData reports whether the resolved mode produces a data literal
-// that can be assigned to a name. Schema modes (jsonschema / gostruct /
-// terraformschema / crd / openapi) return false because their output
-// contains named `schema` declarations rather than a free-standing dict.
-func (o *ImportOptions) shouldWrapData() bool {
-	if o.DataIdentifier == "" {
-		return false
-	}
-	switch strings.ToLower(o.Mode) {
-	case Json, Yaml, Toml:
-		return true
-	case Auto:
-		// Auto mode is resolved by the gen package at runtime; we cannot
-		// know the resolved mode until generation happens. Inspect every
-		// input file extension to decide.
-		for _, f := range o.Files {
-			switch strings.ToLower(filepath.Ext(f)) {
-			case ".json", ".yaml", ".yml", ".toml":
-				return true
-			}
+// assignData assigns the data of code, the KCL code that gen.GenKcl generates
+// for a data file, to name, and reports whether code has data to assign. The
+// code of a document is a config expression, '{ ... }', which becomes
+// 'name = { ... }' with the same indentation. The code of a YAML stream of
+// several documents assigns the list of the documents to 'items' and writes
+// them out with manifests.yaml_stream(items). Then the list is assigned to
+// name instead, and the stream is not written: a module that calls
+// manifests.yaml_stream replaces the output of every program that imports it,
+// so the data could not be referred to from other KCL files. Code without data,
+// e.g. schemas, is returned unchanged.
+//
+// Only the first lines of code after the docstring at the top are looked at,
+// because the lines of a multi-line string, of the data or of the default
+// value of a schema attribute, can start in the first column.
+func assignData(code, name string) (string, bool) {
+	lines := strings.SplitAfter(code, "\n")
+	i := skipBlankLines(lines, skipDocstring(lines, 0))
+	switch {
+	case i < len(lines) && strings.HasPrefix(lines[i], "{"):
+		lines[i] = name + " = " + lines[i]
+		return strings.Join(lines, ""), true
+	case i < len(lines) && lines[i] == yamlStreamImport && strings.HasSuffix(code, "\n"+yamlStreamOutput):
+		j := skipBlankLines(lines, i+1)
+		if j == len(lines) || !strings.HasPrefix(lines[j], yamlStreamItems) {
+			return code, false
 		}
-		return false
-	default:
-		return false
+		lines[j] = name + " = " + strings.TrimPrefix(lines[j], yamlStreamItems)
+		// Drop the import and the call, which is the last line and is
+		// followed by the empty string after the last newline.
+		lines = append(lines[:i], lines[i+1:len(lines)-2]...)
+		return strings.Join(lines, ""), true
 	}
+	return code, false
 }
 
-// wrapDataLiteral turns the free-standing dict literal that gen.GenKcl emits
-// for data modes into `<name> = { ... }`. The literal can be preceded by a
-// generated header comment block; that block is kept verbatim and the
-// literal is re-indented by four spaces before being assigned to `name`.
-func wrapDataLiteral(src, name string) (string, error) {
-	openIdx := strings.Index(src, "{")
-	if openIdx < 0 {
-		return "", fmt.Errorf("kcl import: data literal not found in generated source")
+// skipDocstring returns the index of the line after the docstring that starts
+// on line i, or i if no docstring starts there.
+func skipDocstring(lines []string, i int) int {
+	if i >= len(lines) || lines[i] != `"""`+"\n" {
+		return i
 	}
-	closeIdx := strings.LastIndex(src, "}")
-	if closeIdx < openIdx {
-		return "", fmt.Errorf("kcl import: malformed data literal in generated source")
-	}
-	header := src[:openIdx]
-	body := src[openIdx+1 : closeIdx]
-	// Trim surrounding blank lines so the wrapped block does not start
-	// with a blank line right after `{` or end with a trailing blank line
-	// before `}`.
-	body = strings.Trim(body, "\n")
-	// Re-indent body by four spaces, preserving the existing newlines.
-	var indented bytes.Buffer
-	lines := strings.Split(body, "\n")
-	for i, line := range lines {
-		if i > 0 {
-			indented.WriteString("\n")
+	for j := i + 1; j < len(lines); j++ {
+		if lines[j] == `"""`+"\n" {
+			return j + 1
 		}
-		if line == "" {
-			continue
-		}
-		indented.WriteString("    ")
-		indented.WriteString(line)
 	}
-	var out bytes.Buffer
-	out.WriteString(header)
-	out.WriteString(name)
-	out.WriteString(" = {\n")
-	out.WriteString(indented.String())
-	out.WriteString("\n}\n")
-	return out.String(), nil
+	return i
+}
+
+// skipBlankLines returns the index of the first line from line i on that is
+// not blank.
+func skipBlankLines(lines []string, i int) int {
+	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
+		i++
+	}
+	return i
 }
