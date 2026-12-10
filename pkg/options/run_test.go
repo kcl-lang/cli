@@ -387,6 +387,84 @@ version = "0.0.1"
 	assert.Equal(t, string(content), xmlAttributesOutput)
 }
 
+func TestRunOptions_RunFormatKeyOrder(t *testing.T) {
+	dir := t.TempDir()
+	stream := filepath.Join(dir, "stream.k")
+	assert.NilError(t, os.WriteFile(stream, []byte(`import manifests
+
+manifests.yaml_stream([
+    {zeta = 1, alpha = 2, mid = {y = 1, b = 2}}
+    {zeta = 3, alpha = 4}
+])
+`), 0644))
+	single := filepath.Join(dir, "single.k")
+	assert.NilError(t, os.WriteFile(single, []byte(`config = {name = "app", replicas = 3, image = "nginx", port = 80}
+`), 0644))
+
+	// The TOML and XML outputs keep the key order of the YAML output, which
+	// --sort_keys sorts. The runtime does not sort the documents of a YAML
+	// stream, so the converters sort them.
+	tests := []struct {
+		entry    string
+		format   string
+		sortKeys bool
+		want     string
+	}{
+		{stream, Toml, false, `zeta = 1
+alpha = 2
+
+[mid]
+  y = 1
+  b = 2
+
+# --- Document separator ---
+
+zeta = 3
+alpha = 4
+`},
+		{stream, Toml, true, `alpha = 2
+zeta = 1
+
+[mid]
+  b = 2
+  y = 1
+
+# --- Document separator ---
+
+alpha = 4
+zeta = 3
+`},
+		{stream, Xml, false, `<?xml version="1.0" encoding="UTF-8"?>
+<results>
+  <root><zeta>1</zeta><alpha>2</alpha><mid><y>1</y><b>2</b></mid></root>
+  <root><zeta>3</zeta><alpha>4</alpha></root>
+</results>
+`},
+		{stream, Xml, true, `<?xml version="1.0" encoding="UTF-8"?>
+<results>
+  <root><alpha>2</alpha><mid><b>2</b><y>1</y></mid><zeta>1</zeta></root>
+  <root><alpha>4</alpha><zeta>3</zeta></root>
+</results>
+`},
+		{single, Xml, false, `<?xml version="1.0" encoding="UTF-8"?>
+<root><config><name>app</name><replicas>3</replicas><image>nginx</image><port>80</port></config></root>
+`},
+		{single, Xml, true, `<?xml version="1.0" encoding="UTF-8"?>
+<root><config><image>nginx</image><name>app</name><port>80</port><replicas>3</replicas></config></root>
+`},
+	}
+	for _, tt := range tests {
+		var buf bytes.Buffer
+		options := NewRunOptions()
+		options.Entries = []string{tt.entry}
+		options.Writer = &buf
+		options.Format = tt.format
+		options.SortKeys = tt.sortKeys
+		assert.NilError(t, options.Run())
+		assert.Equal(t, buf.String(), tt.want, "%s --format %s --sort_keys=%v", filepath.Base(tt.entry), tt.format, tt.sortKeys)
+	}
+}
+
 func TestRunPkg(t *testing.T) {
 	var buf bytes.Buffer
 	options := NewRunOptions()

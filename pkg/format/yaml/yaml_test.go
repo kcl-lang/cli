@@ -3,7 +3,10 @@
 package yaml
 
 import (
+	"reflect"
 	"testing"
+
+	"github.com/goccy/go-yaml"
 )
 
 func TestIsStream(t *testing.T) {
@@ -162,5 +165,45 @@ func getAsInt64(v interface{}) (int64, bool) {
 		return int64(val), true
 	default:
 		return 0, false
+	}
+}
+
+func TestParseStreamOrderedMap(t *testing.T) {
+	// The decode options apply to every document, with and without
+	// separators, so yaml.UseOrderedMap keeps the key order of each one.
+	tests := []struct {
+		name       string
+		yamlStream string
+		want       []any
+	}{
+		{
+			name:       "stream",
+			yamlStream: "zeta: 1\nalpha:\n  y: 2\n  b: 3\n---\nmid: 4\nbeta: 5\n",
+			want: []any{
+				yaml.MapSlice{
+					{Key: "zeta", Value: uint64(1)},
+					{Key: "alpha", Value: yaml.MapSlice{{Key: "y", Value: uint64(2)}, {Key: "b", Value: uint64(3)}}},
+				},
+				yaml.MapSlice{{Key: "mid", Value: uint64(4)}, {Key: "beta", Value: uint64(5)}},
+			},
+		},
+		{
+			name:       "single document",
+			yamlStream: "zeta: 1\nalpha: 2\n",
+			want: []any{
+				yaml.MapSlice{{Key: "zeta", Value: uint64(1)}, {Key: "alpha", Value: uint64(2)}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			docs, err := ParseStream(tt.yamlStream, yaml.UseOrderedMap())
+			if err != nil {
+				t.Fatalf("ParseStream() error = %v", err)
+			}
+			if !reflect.DeepEqual(docs, tt.want) {
+				t.Errorf("ParseStream() = %#v, want %#v", docs, tt.want)
+			}
+		})
 	}
 }

@@ -385,9 +385,9 @@ func (o *RunOptions) writeResult(result *kcl.KCLResultList) error {
 		}
 	} else if strings.ToLower(o.Format) == Xml {
 		if isYAMLStream {
-			output, err = xmlfmt.Stream(yamlResult)
+			output, err = xmlfmt.Stream(yamlResult, o.SortKeys)
 		} else {
-			output, err = xmlfmt.Single(yamlResult)
+			output, err = xmlfmt.Single(yamlResult, o.SortKeys)
 		}
 	} else {
 		// Both considering the raw YAML format and the YAML stream format that contains the `---` separator.
