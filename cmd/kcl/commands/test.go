@@ -3,12 +3,14 @@
 package cmd
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 
 	"github.com/acarl005/stripansi"
 	"github.com/spf13/cobra"
+	"kcl-lang.io/cli/pkg/coverage"
 	"kcl-lang.io/cli/pkg/options"
 	kcl "kcl-lang.io/kcl-go"
 	"kcl-lang.io/kcl-go/pkg/tools/testing"
@@ -23,6 +25,12 @@ that starts with "test_*".
 
 Besides the [dependencies] of kcl.mod, the test files can import the packages
 declared under [dev_dependencies], e.g., added by 'kcl mod add <package> --dev'.
+
+With '--coverage', the lines of the packages that the tests run are recorded,
+and the results are followed by the percentage of the executable lines that
+were covered, in total and for each file. '--coverprofile <file>' also writes
+the coverage to the file as an LCOV tracefile, which coverage services such as
+Codecov and Coveralls and the coverage views of editors read.
 `
 	testExample = `  # Test whole current package recursively
   kcl test ./...
@@ -34,13 +42,20 @@ declared under [dev_dependencies], e.g., added by 'kcl mod add <package> --dev'.
   kcl test ./... --fail-fast
 
   # Test with the regex expression filter 'test_func'
-  kcl test ./... --run test_func`
+  kcl test ./... --run test_func
+
+  # Test and print the line coverage
+  kcl test ./... --coverage
+
+  # Test and write the line coverage to an LCOV tracefile
+  kcl test ./... --coverprofile coverage.lcov`
 )
 
 // NewTestCmd returns the test command.
 func NewTestCmd() *cobra.Command {
 	o := new(kcl.TestOptions)
 	runOpts := options.NewRunOptions()
+	var coverProfile string
 	cmd := &cobra.Command{
 		Use:     "test",
 		Short:   "KCL test tool",
@@ -51,7 +66,12 @@ func NewTestCmd() *cobra.Command {
 				args = append(args, ".")
 			}
 			o.PkgList = args
-			return test(o, runOpts)
+			// The profile is written from the coverage of the run, so
+			// --coverprofile implies --coverage.
+			if coverProfile != "" {
+				o.Coverage = true
+			}
+			return test(o, runOpts, coverProfile)
 		},
 		SilenceErrors: true,
 		SilenceUsage:  true,
@@ -63,12 +83,16 @@ func NewTestCmd() *cobra.Command {
 		"Exist when meet the first fail test case in the test process.")
 	flags.StringVar(&o.RunRegRxp, "run", "",
 		"If specified, only run tests containing this string in their names.")
+	flags.BoolVar(&o.Coverage, "coverage", false,
+		"Record the lines that the tests run and print the line coverage after the test results.")
+	flags.StringVar(&coverProfile, "coverprofile", "",
+		"Write the line coverage to this file as an LCOV tracefile. Implies --coverage.")
 	appendRunnerFlags(runOpts, flags)
 
 	return cmd
 }
 
-func test(o *kcl.TestOptions, runOpts *options.RunOptions) error {
+func test(o *kcl.TestOptions, runOpts *options.RunOptions, coverProfile string) error {
 	pwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -90,20 +114,43 @@ func test(o *kcl.TestOptions, runOpts *options.RunOptions) error {
 		}
 		return err
 	}
+	// The coverage counts the main file that the test tool generates in each
+	// package to call the test cases. It is not a file of the package, so it
+	// is left out of the report and the profile.
+	result.Coverage = coverage.WithoutGeneratedFiles(result.Coverage)
 	if len(result.Info) == 0 {
 		fmt.Println("no test files")
-		return nil
 	} else {
 		reporter := testing.DefaultReporter(os.Stdout)
 		err := reporter.Report(&result)
 		if err != nil {
 			return err
 		}
-		for _, info := range result.Info {
-			if info.ErrMessage != "" && !info.Skip() {
-				return errors.New("")
-			}
-		}
-		return nil
 	}
+	// Write the profile when a test fails too, as 'go test -coverprofile'
+	// does, and when there are no test files, so that the profile of an
+	// earlier run is replaced rather than taken for the profile of this run.
+	if coverProfile != "" {
+		if err := writeCoverProfile(coverProfile, result.Coverage); err != nil {
+			return err
+		}
+	}
+	for _, info := range result.Info {
+		if info.ErrMessage != "" && !info.Skip() {
+			return errors.New("")
+		}
+	}
+	return nil
+}
+
+// writeCoverProfile writes the coverage report to path as an LCOV tracefile.
+func writeCoverProfile(path string, report *kcl.TestCoverageReport) error {
+	var buf bytes.Buffer
+	if err := coverage.WriteLCOV(&buf, report); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0644); err != nil {
+		return fmt.Errorf("failed to write the coverage profile: %w", err)
+	}
+	return nil
 }
