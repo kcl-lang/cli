@@ -300,6 +300,93 @@ func TestRunOptions_RunSourcemapOnError(t *testing.T) {
 	assert.Assert(t, os.IsNotExist(err), "unexpected source map: %v", err)
 }
 
+// xmlAttributesCode decorates attributes of nested schema instances with
+// `@info(type="attr")`.
+const xmlAttributesCode = `schema TextView:
+    @info(type="attr")
+    "android:id": str
+    @info(type="attr")
+    "android:text": str
+    hint: str
+
+schema LinearLayout:
+    @info(type="attr")
+    "android:orientation": str = "vertical"
+    views: [TextView]
+
+layout = LinearLayout {
+    views = [
+        TextView {"android:id" = "@+id/name", "android:text" = "Name", hint = "Enter your name"}
+        TextView {"android:id" = "@+id/mail", "android:text" = "Mail & <more>", hint = "Enter your mail"}
+    ]
+}
+`
+
+const xmlAttributesOutput = `<?xml version="1.0" encoding="UTF-8"?>
+<root><layout android:orientation="vertical"><views>` +
+	`<item android:id="@+id/name" android:text="Name"><hint>Enter your name</hint></item>` +
+	`<item android:id="@+id/mail" android:text="Mail &amp; &lt;more&gt;"><hint>Enter your mail</hint></item>` +
+	`</views></layout></root>
+`
+
+func TestRunOptions_RunXmlAttributes(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "main.k")
+	assert.NilError(t, os.WriteFile(entry, []byte(xmlAttributesCode), 0644))
+
+	// The attributes decorated with @info(type="attr") become attributes of
+	// the element of their schema instance, whatever the case of the format.
+	for _, format := range []string{Xml, "XML"} {
+		var buf bytes.Buffer
+		options := NewRunOptions()
+		options.Entries = []string{entry}
+		options.Writer = &buf
+		options.Format = format
+		assert.NilError(t, options.Run())
+		assert.Equal(t, buf.String(), xmlAttributesOutput, "format %s", format)
+	}
+
+	// The marker that lists them is only requested for the XML output.
+	for _, format := range []string{Yaml, Json, Toml} {
+		var buf bytes.Buffer
+		options := NewRunOptions()
+		options.Entries = []string{entry}
+		options.Writer = &buf
+		options.Format = format
+		assert.NilError(t, options.Run())
+		assert.Assert(t, !strings.Contains(buf.String(), "__kcl_info_meta__"), "format %s:\n%s", format, buf.String())
+		assert.Assert(t, strings.Contains(buf.String(), "android:orientation"), "format %s:\n%s", format, buf.String())
+	}
+}
+
+func TestRunOptions_RunXmlAttributesPkg(t *testing.T) {
+	// kpm merges the options of the CLI with the ones of kcl.mod and
+	// kcl.yaml, which must keep the request for the marker.
+	dir := t.TempDir()
+	assert.NilError(t, os.WriteFile(filepath.Join(dir, "kcl.mod"), []byte(`[package]
+name = "layout"
+edition = "v0.11.0"
+version = "0.0.1"
+`), 0644))
+	assert.NilError(t, os.WriteFile(filepath.Join(dir, "kcl.yaml"), []byte(`kcl_cli_configs:
+  file:
+    - main.k
+  disable_none: true
+`), 0644))
+	assert.NilError(t, os.WriteFile(filepath.Join(dir, "main.k"), []byte(xmlAttributesCode), 0644))
+	output := filepath.Join(dir, "layout.xml")
+
+	options := NewRunOptions()
+	options.Entries = []string{dir}
+	options.Output = output
+	options.Format = Xml
+	assert.NilError(t, options.Run())
+
+	content, err := os.ReadFile(output)
+	assert.NilError(t, err)
+	assert.Equal(t, string(content), xmlAttributesOutput)
+}
+
 func TestRunPkg(t *testing.T) {
 	var buf bytes.Buffer
 	options := NewRunOptions()

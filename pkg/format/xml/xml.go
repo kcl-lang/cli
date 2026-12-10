@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"reflect"
 
 	"github.com/goccy/go-yaml"
 	yamlformat "kcl-lang.io/cli/pkg/format/yaml"
@@ -178,7 +179,8 @@ func encodeElement(buf *bytes.Buffer, key string, value any) error {
 //   - attrs: a map of attribute-name to attribute-value, sourced from the
 //     listed keys in `m`. Missing listed keys are silently skipped (the
 //     renderer must not panic on absent names because `disable_none` /
-//     `query_paths` may filter them).
+//     `query_paths` may filter them). A listed key whose value is None is
+//     left out, and one whose value is a list or a dict stays a child.
 //   - children: the keys of `m` to emit as child elements, in lexicographic
 //     order. The marker key is excluded.
 //
@@ -198,22 +200,43 @@ func splitAttrs(m map[string]any, isMap bool) (map[string]string, []string) {
 	}
 	names := toStringList(raw)
 	attrs := make(map[string]string, len(names))
+	// The marker, the attributes and the listed keys whose value is None
+	// are not child elements.
+	skipped := map[string]bool{InfoMetaAttr: true}
 	for _, name := range names {
-		if v, ok := m[name]; ok && v != nil {
+		v, ok := m[name]
+		switch {
+		case !ok:
+			// Missing, e.g. filtered out by --disable_none.
+		case v == nil:
+			// An XML attribute has no null value, so a None attribute is
+			// left out, as with --disable_none.
+			skipped[name] = true
+		case isCollection(v):
+			// An XML attribute only holds text, so a list or a dict is
+			// still written as a child element.
+		default:
 			attrs[name] = fmt.Sprintf("%v", v)
+			skipped[name] = true
 		}
 	}
 	children := make([]string, 0, len(m))
 	for k := range m {
-		if k == InfoMetaAttr {
-			continue
+		if !skipped[k] {
+			children = append(children, k)
 		}
-		if _, isAttr := attrs[k]; isAttr {
-			continue
-		}
-		children = append(children, k)
 	}
 	return attrs, children
+}
+
+// isCollection reports whether v is a list or a dict.
+func isCollection(v any) bool {
+	switch reflect.ValueOf(v).Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
+		return true
+	default:
+		return false
+	}
 }
 
 // toStringList coerces a YAML/JSON-decoded value into []string. The marker

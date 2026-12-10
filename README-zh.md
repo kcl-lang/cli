@@ -109,3 +109,4 @@ kcl run ./examples/kubernetes.k
 - [使用凭据提供方（如 GCP Workload Identity）登录 OCI Registry](docs/registry-credential-providers.md)
 - [使用 `kcl test --coverage` 统计测试覆盖率并上传到 Codecov 或 Coveralls](docs/test-coverage.md)
 - [使用 `kcl test --eval-once` 让每个包的所有测试用例共用一次求值以加快测试](docs/test-eval-once.md)
+- [使用 `kcl run --format xml` 输出 XML，并将使用 `@info(type="attr")` 装饰的 schema 属性输出为 XML 属性](docs/run-xml-output.md)
