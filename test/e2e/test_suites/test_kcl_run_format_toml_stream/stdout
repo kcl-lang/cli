@@ -1,0 +1,11 @@
+zeta = 1
+alpha = 2
+
+[mid]
+  y = 1
+  b = 2
+
+# --- Document separator ---
+
+zeta = 3
+alpha = 4

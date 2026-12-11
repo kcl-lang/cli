@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root><config><name>app</name><replicas>3</replicas><image>nginx</image><port>80</port><env>prod</env><region>eu</region><tier>web</tier><owner>team</owner><debug>false</debug><version>1.0</version></config></root>

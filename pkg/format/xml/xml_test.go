@@ -6,6 +6,8 @@ import (
 	"encoding/xml"
 	"strings"
 	"testing"
+
+	"github.com/goccy/go-yaml"
 )
 
 func TestConvert(t *testing.T) {
@@ -136,7 +138,7 @@ func TestSingle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := Single(tt.yaml)
+			result, err := Single(tt.yaml, false)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Single() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -195,7 +197,7 @@ func TestStream(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := Stream(tt.yamlStream)
+			result, err := Stream(tt.yamlStream, false)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Stream() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -254,7 +256,7 @@ func TestXMLEscaping(t *testing.T) {
 func TestValidXMLStructure(t *testing.T) {
 	yaml := "name: test\nvalue: 123\n"
 
-	result, err := Single(yaml)
+	result, err := Single(yaml, false)
 	if err != nil {
 		t.Fatalf("Single() error = %v", err)
 	}
@@ -331,7 +333,7 @@ func TestAttrMarkerSimple(t *testing.T) {
   __kcl_info_meta__: [android:id]
   android:id: "@+id/userNameTextView"
 `
-	out, err := Single(yaml)
+	out, err := Single(yaml, false)
 	if err != nil {
 		t.Fatalf("Single() error = %v", err)
 	}
@@ -351,7 +353,7 @@ func TestAttrMarkerMultiAttr(t *testing.T) {
   android:id: "@+id/userNameTextView"
   android:text: 用户名
 `
-	out, err := Single(yaml)
+	out, err := Single(yaml, false)
 	if err != nil {
 		t.Fatalf("Single() error = %v", err)
 	}
@@ -375,7 +377,7 @@ func TestAttrMarkerMixedAttrsChildren(t *testing.T) {
   label: "OK"
   enabled: true
 `
-	out, err := Single(yaml)
+	out, err := Single(yaml, false)
 	if err != nil {
 		t.Fatalf("Single() error = %v", err)
 	}
@@ -399,7 +401,7 @@ func TestAttrMarkerAbsentKey(t *testing.T) {
   __kcl_info_meta__: [android:id, android:text]
   android:text: 用户名
 `
-	out, err := Single(yaml)
+	out, err := Single(yaml, false)
 	if err != nil {
 		t.Fatalf("Single() error = %v", err)
 	}
@@ -419,7 +421,7 @@ func TestAttrMarkerNoAttrRegression(t *testing.T) {
   android:id: "@+id/userNameTextView"
   android:text: 用户名
 `
-	out, err := Single(yaml)
+	out, err := Single(yaml, false)
 	if err != nil {
 		t.Fatalf("Single() error = %v", err)
 	}
@@ -441,7 +443,7 @@ func TestAttrMarkerNested(t *testing.T) {
     name: nested
   sibling: siblingVal
 `
-	out, err := Single(yaml)
+	out, err := Single(yaml, false)
 	if err != nil {
 		t.Fatalf("Single() error = %v", err)
 	}
@@ -465,7 +467,7 @@ TextView:
 Button:
   android:id: plain
 `
-	out, err := Stream(yamlStream)
+	out, err := Stream(yamlStream, false)
 	if err != nil {
 		t.Fatalf("Stream() error = %v", err)
 	}
@@ -486,7 +488,7 @@ func TestAttrMarkerNoneValue(t *testing.T) {
   android:id: null
   android:text: Name
 `
-	out, err := Single(yaml)
+	out, err := Single(yaml, false)
 	if err != nil {
 		t.Fatalf("Single() error = %v", err)
 	}
@@ -527,7 +529,7 @@ func TestAttrMarkerCollectionValue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := Single(tt.yaml)
+			out, err := Single(tt.yaml, false)
 			if err != nil {
 				t.Fatalf("Single() error = %v", err)
 			}
@@ -535,5 +537,133 @@ func TestAttrMarkerCollectionValue(t *testing.T) {
 				t.Errorf("expected %s to stay a child element\nwant: %s\ngot:  %s", tt.name, tt.want, got)
 			}
 		})
+	}
+}
+
+// TestConvertOrder verifies that the child elements of an ordered map keep
+// its key order, and that the keys of a Go map are sorted. Each case is
+// rendered several times since Go randomises the iteration of maps.
+func TestConvertOrder(t *testing.T) {
+	tests := []struct {
+		name string
+		data any
+		want string
+	}{
+		{
+			name: "ordered map",
+			data: yaml.MapSlice{
+				{Key: "zeta", Value: 1},
+				{Key: "alpha", Value: yaml.MapSlice{{Key: "y", Value: 2}, {Key: "b", Value: 3}}},
+				{Key: "mid", Value: []any{yaml.MapSlice{{Key: "k2", Value: "v"}, {Key: "k1", Value: "w"}}}},
+			},
+			want: "<root><zeta>1</zeta><alpha><y>2</y><b>3</b></alpha><mid><item><k2>v</k2><k1>w</k1></item></mid></root>",
+		},
+		{
+			name: "go map",
+			data: map[string]any{
+				"zeta":  1,
+				"alpha": map[string]any{"y": 2, "b": 3},
+				"mid":   map[any]any{"k2": "v", "k1": "w"},
+			},
+			want: "<root><alpha><b>3</b><y>2</y></alpha><mid><k1>w</k1><k2>v</k2></mid><zeta>1</zeta></root>",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for i := 0; i < 20; i++ {
+				out, err := Convert(tt.data)
+				if err != nil {
+					t.Fatalf("Convert() error = %v", err)
+				}
+				if got := string(out); got != tt.want {
+					t.Fatalf("Convert() =\n%s\nwant:\n%s", got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestSingleStreamKeepDocumentOrder verifies that Single and Stream keep the
+// key order of the YAML result, and sort the keys with sortKeys.
+func TestSingleStreamKeepDocumentOrder(t *testing.T) {
+	single := "zeta: 1\nalpha: 2\nmid:\n  y: 3\n  b: 4\nreplicas: 5\nimage: nginx\n"
+	stream := single + "---\nname: db\nport: 5432\n"
+	tests := []struct {
+		name     string
+		convert  func(string, bool) ([]byte, error)
+		yaml     string
+		sortKeys bool
+		want     string
+	}{
+		{
+			name:    "single",
+			convert: Single,
+			yaml:    single,
+			want: xml.Header +
+				"<root><zeta>1</zeta><alpha>2</alpha><mid><y>3</y><b>4</b></mid><replicas>5</replicas><image>nginx</image></root>\n",
+		},
+		{
+			name:     "single with sorted keys",
+			convert:  Single,
+			yaml:     single,
+			sortKeys: true,
+			want: xml.Header +
+				"<root><alpha>2</alpha><image>nginx</image><mid><b>4</b><y>3</y></mid><replicas>5</replicas><zeta>1</zeta></root>\n",
+		},
+		{
+			name:    "stream",
+			convert: Stream,
+			yaml:    stream,
+			want: xml.Header + "<results>\n" +
+				"  <root><zeta>1</zeta><alpha>2</alpha><mid><y>3</y><b>4</b></mid><replicas>5</replicas><image>nginx</image></root>\n" +
+				"  <root><name>db</name><port>5432</port></root>\n" +
+				"</results>\n",
+		},
+		{
+			name:     "stream with sorted keys",
+			convert:  Stream,
+			yaml:     stream,
+			sortKeys: true,
+			want: xml.Header + "<results>\n" +
+				"  <root><alpha>2</alpha><image>nginx</image><mid><b>4</b><y>3</y></mid><replicas>5</replicas><zeta>1</zeta></root>\n" +
+				"  <root><name>db</name><port>5432</port></root>\n" +
+				"</results>\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for i := 0; i < 20; i++ {
+				out, err := tt.convert(tt.yaml, tt.sortKeys)
+				if err != nil {
+					t.Fatalf("error = %v", err)
+				}
+				if got := string(out); got != tt.want {
+					t.Fatalf("got:\n%s\nwant:\n%s", got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestAttrMarkerKeepsChildOrder verifies that taking out the marker and the
+// attributes between the children does not reorder the other children.
+func TestAttrMarkerKeepsChildOrder(t *testing.T) {
+	input := `TextView:
+  zeta: 1
+  __kcl_info_meta__: [android:id, android:text]
+  android:id: "@+id/name"
+  mid: 2
+  android:text: Name
+  alpha: 3
+`
+	want := `<root><TextView android:id="@+id/name" android:text="Name"><zeta>1</zeta><mid>2</mid><alpha>3</alpha></TextView></root>`
+	for i := 0; i < 20; i++ {
+		out, err := Single(input, false)
+		if err != nil {
+			t.Fatalf("Single() error = %v", err)
+		}
+		if got := string(out); !strings.Contains(got, want) {
+			t.Fatalf("Single() =\n%s\nwant to contain:\n%s", got, want)
+		}
 	}
 }

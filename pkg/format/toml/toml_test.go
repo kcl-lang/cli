@@ -211,3 +211,101 @@ func TestSingleIntegration(t *testing.T) {
 		t.Errorf("enabled = %v, want true", parsed["enabled"])
 	}
 }
+
+func TestStreamKeepDocumentOrder(t *testing.T) {
+	// The keys of the first document sort as alpha, mid, zeta, which puts a
+	// value after the [mid] table.
+	yamlStream := "zeta: 1\nalpha: 2\nmid:\n  y: 1\n  b: 2\n---\nzeta: 3\nalpha: 4\n"
+	tests := []struct {
+		name     string
+		sortKeys bool
+		want     string
+	}{
+		{
+			name:     "document order",
+			sortKeys: false,
+			want: `zeta = 1
+alpha = 2
+
+[mid]
+  y = 1
+  b = 2
+
+# --- Document separator ---
+
+zeta = 3
+alpha = 4
+`,
+		},
+		{
+			name:     "sorted keys",
+			sortKeys: true,
+			want: `alpha = 2
+zeta = 1
+
+[mid]
+  b = 2
+  y = 1
+
+# --- Document separator ---
+
+alpha = 4
+zeta = 3
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Stream(yamlStream, tt.sortKeys)
+			if err != nil {
+				t.Fatalf("Stream() error = %v", err)
+			}
+			if got := string(result); got != tt.want {
+				t.Errorf("Stream() =\n%s\nwant:\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamValueAfterTable(t *testing.T) {
+	// In the order of the document, the replicas value comes after the
+	// metadata table, which the ordered TOML encoder rejects. The document
+	// must not be dropped silently.
+	yamlStream := "metadata:\n  name: app\nreplicas: 3\n---\nkind: Service\n"
+	_, err := Stream(yamlStream, false)
+	if err == nil || !strings.Contains(err.Error(), "unsupported to define 'replicas' after a table") {
+		t.Fatalf("Stream() error = %v, want the error of the ordered TOML encoder", err)
+	}
+	// Single reports the same error for the document alone.
+	_, err = Single("metadata:\n  name: app\nreplicas: 3\n", false)
+	if err == nil || !strings.Contains(err.Error(), "unsupported to define 'replicas' after a table") {
+		t.Fatalf("Single() error = %v, want the error of the ordered TOML encoder", err)
+	}
+
+	// Sorted keys write the values of a table before its sub-tables.
+	result, err := Stream(yamlStream, true)
+	if err != nil {
+		t.Fatalf("Stream() error = %v", err)
+	}
+	want := `replicas = 3
+
+[metadata]
+  name = "app"
+
+# --- Document separator ---
+
+kind = "Service"
+`
+	if got := string(result); got != want {
+		t.Errorf("Stream() =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestStreamDocumentNotMap(t *testing.T) {
+	for _, sortKeys := range []bool{false, true} {
+		_, err := Stream("a: 1\n---\n- x\n- y\n", sortKeys)
+		if err == nil || err.Error() != "document 2 is not a map" {
+			t.Errorf("Stream(sortKeys=%v) error = %v, want 'document 2 is not a map'", sortKeys, err)
+		}
+	}
+}
