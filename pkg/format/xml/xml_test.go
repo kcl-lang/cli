@@ -477,3 +477,63 @@ Button:
 		t.Errorf("second doc should be plain child element, got: %s", got)
 	}
 }
+
+// TestAttrMarkerNoneValue verifies that a listed key whose value is None is
+// left out: an XML attribute has no null value.
+func TestAttrMarkerNoneValue(t *testing.T) {
+	yaml := `TextView:
+  __kcl_info_meta__: [android:id, android:text]
+  android:id: null
+  android:text: Name
+`
+	out, err := Single(yaml)
+	if err != nil {
+		t.Fatalf("Single() error = %v", err)
+	}
+	got := string(out)
+	want := `<root><TextView android:text="Name"></TextView></root>`
+	if !strings.Contains(got, want) {
+		t.Errorf("expected None attribute to be left out\nwant: %s\ngot:  %s", want, got)
+	}
+}
+
+// TestAttrMarkerCollectionValue verifies that a listed key whose value is a
+// list or a dict stays a child element: an XML attribute only holds text.
+func TestAttrMarkerCollectionValue(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "list",
+			yaml: `View:
+  __kcl_info_meta__: [id, tags]
+  id: v
+  tags: [a, b]
+`,
+			want: `<root><View id="v"><tags><item>a</item><item>b</item></tags></View></root>`,
+		},
+		{
+			name: "dict",
+			yaml: `View:
+  __kcl_info_meta__: [id, meta]
+  id: v
+  meta:
+    k: v
+`,
+			want: `<root><View id="v"><meta><k>v</k></meta></View></root>`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := Single(tt.yaml)
+			if err != nil {
+				t.Fatalf("Single() error = %v", err)
+			}
+			if got := string(out); !strings.Contains(got, tt.want) {
+				t.Errorf("expected %s to stay a child element\nwant: %s\ngot:  %s", tt.name, tt.want, got)
+			}
+		})
+	}
+}

@@ -111,17 +111,6 @@ func (o *RunOptions) Run() error {
 	if err != nil {
 		return err
 	}
-	// PR-2 / Issue #2047: when the requested format is XML, ask the KCL
-	// runtime to emit the `__kcl_info_meta__` marker beside schema
-	// instances carrying `@info(type="attr")`. The flag is propagated via
-	// the `EmitAttributeMetadata` proto field on ExecProgramArgs; until
-	// kcl-lang.io/lib is updated to expose that field, the call below is
-	// a no-op and the marker is only present in hand-written YAML. The
-	// XML renderer in pkg/format/xml already honours the marker, so once
-	// the runtime begins emitting it the output switches from "every
-	// schema key is a child element" to "marked keys are attributes".
-	// TODO(#2047): set args.EmitAttributeMetadata = true when the proto
-	// field is available on kcl-lang.io/lib's ExecProgramArgs.
 	if o.Quiet {
 		cli.SetLogWriter(nil)
 	}
@@ -176,6 +165,13 @@ func (o *RunOptions) Run() error {
 	if o.NoCache {
 		opts = append(opts, client.WithRunNoCache())
 	}
+	// The XML output writes the schema attributes decorated with
+	// `@info(type="attr")` as attributes of the element of their schema
+	// instance, so ask the runtime to list them in the `__kcl_info_meta__`
+	// marker of the instance. The other formats would print the marker.
+	if strings.ToLower(o.Format) == Xml {
+		opts = append(opts, withAttributeMetadata())
+	}
 
 	if o.ModSpec != nil {
 		opts = append(opts, client.WithRunModSpec(o.ModSpec))
@@ -197,6 +193,21 @@ func (o *RunOptions) Run() error {
 		return err
 	}
 	return o.writeSourcemap(result)
+}
+
+// withAttributeMetadata asks the runtime to add the `__kcl_info_meta__`
+// marker to the schema instances in the results, which lists the attributes
+// of the instance decorated with `@info(type="attr")`. kpm has no run option
+// for the flag, and keeps it when it merges the options of the CLI with the
+// ones of kcl.mod and kcl.yaml.
+func withAttributeMetadata() client.RunOption {
+	return func(ro *client.RunOptions) error {
+		if ro.Option == nil {
+			ro.Option = kcl.NewOption()
+		}
+		ro.Merge(kcl.WithEmitAttributeMetadata(true))
+		return nil
+	}
 }
 
 // Complete completes the options based on the provided arguments.
