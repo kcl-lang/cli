@@ -106,6 +106,7 @@ kcl run ./examples/kubernetes.k
 ## 更多资源
 
 - [KCL 网站](https://kcl-lang.io)
+- [使用 `kcl mod search` 搜索 Artifact Hub 上的 KCL 模块](docs/mod-search.md)
 - [使用凭据提供方（如 GCP Workload Identity）登录 OCI Registry](docs/registry-credential-providers.md)
 - [使用 `kcl test --coverage` 统计测试覆盖率并上传到 Codecov 或 Coveralls](docs/test-coverage.md)
 - [使用 `kcl test --eval-once` 让每个包的所有测试用例共用一次求值以加快测试](docs/test-eval-once.md)

@@ -26,7 +26,7 @@
 // kcl
 //
 //	mod init         initialize new module in current directory
-//	mod search       search a command from registry
+//	mod search       search modules on Artifact Hub
 //	mod add          add new dependency
 //	mod remove       remove dependency
 //	mod update       update dependency
