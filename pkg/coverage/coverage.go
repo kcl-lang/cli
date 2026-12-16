@@ -8,8 +8,10 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 
 	kcl "kcl-lang.io/kcl-go"
@@ -31,12 +33,64 @@ func WithoutGeneratedFiles(report *kcl.TestCoverageReport) *kcl.TestCoverageRepo
 		return nil
 	}
 	files := make(map[string]kcl.FileCoverage, len(report.Files))
-	var summary kcl.CoverageSummary
 	for filename, file := range report.Files {
-		if generatedMainFile.MatchString(filepath.Base(filename)) {
-			continue
+		if !generatedMainFile.MatchString(filepath.Base(filename)) {
+			files[filename] = file
+		}
+	}
+	return newReport(files)
+}
+
+// Merge returns the coverage of two test runs together, as the KCL test tool
+// merges the coverage of the packages that it tests in one run: the hits of a
+// line are added up, and a line is covered or executable when it is in either
+// of the reports. A nil report has no coverage, and the result of merging two
+// nil reports is nil.
+func Merge(a, b *kcl.TestCoverageReport) *kcl.TestCoverageReport {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	files := make(map[string]kcl.FileCoverage, len(a.Files)+len(b.Files))
+	maps.Copy(files, a.Files)
+	for filename, file := range b.Files {
+		if other, ok := files[filename]; ok {
+			file = mergeFile(other, file)
 		}
 		files[filename] = file
+	}
+	return newReport(files)
+}
+
+// mergeFile returns the coverage of a file in two test runs together.
+func mergeFile(a, b kcl.FileCoverage) kcl.FileCoverage {
+	hits := make(map[uint64]uint64, len(a.LineHits))
+	maps.Copy(hits, a.LineHits)
+	for line, count := range b.LineHits {
+		hits[line] += count
+	}
+	return kcl.FileCoverage{
+		Filename:        a.Filename,
+		CoveredLines:    mergeLines(a.CoveredLines, b.CoveredLines),
+		ExecutableLines: mergeLines(a.ExecutableLines, b.ExecutableLines),
+		LineHits:        hits,
+	}
+}
+
+// mergeLines returns the lines that are in a or b, in ascending order.
+func mergeLines(a, b []uint64) []uint64 {
+	lines := slices.Concat(a, b)
+	slices.Sort(lines)
+	return slices.Compact(lines)
+}
+
+// newReport returns the report for the coverage of the files, with the summary
+// computed from them.
+func newReport(files map[string]kcl.FileCoverage) *kcl.TestCoverageReport {
+	var summary kcl.CoverageSummary
+	for _, file := range files {
 		summary.Covered += uint64(len(file.CoveredLines))
 		summary.Executable += uint64(len(file.ExecutableLines))
 	}

@@ -175,3 +175,61 @@ func sameElements(a, b []string) bool {
 	}
 	return true
 }
+
+func TestMerge(t *testing.T) {
+	a := &kcl.TestCoverageReport{Files: map[string]kcl.FileCoverage{
+		"/app/lib.k": {
+			Filename:        "/app/lib.k",
+			CoveredLines:    []uint64{1, 3},
+			ExecutableLines: []uint64{1, 2, 3},
+			LineHits:        map[uint64]uint64{1: 2, 3: 1},
+		},
+		"/app/a.k": {Filename: "/app/a.k", CoveredLines: []uint64{1}, ExecutableLines: []uint64{1}, LineHits: map[uint64]uint64{1: 1}},
+		// No line of the file ran, so it has no hits.
+		"/app/idle.k": {Filename: "/app/idle.k", ExecutableLines: []uint64{1}},
+	}}
+	b := &kcl.TestCoverageReport{Files: map[string]kcl.FileCoverage{
+		"/app/lib.k": {
+			Filename:        "/app/lib.k",
+			CoveredLines:    []uint64{1, 4},
+			ExecutableLines: []uint64{1, 4},
+			LineHits:        map[uint64]uint64{1: 3, 4: 1},
+		},
+		"/app/b.k":    {Filename: "/app/b.k", ExecutableLines: []uint64{1}},
+		"/app/idle.k": {Filename: "/app/idle.k", CoveredLines: []uint64{1}, ExecutableLines: []uint64{1}, LineHits: map[uint64]uint64{1: 1}},
+	}}
+	want := &kcl.TestCoverageReport{
+		Files: map[string]kcl.FileCoverage{
+			"/app/lib.k": {
+				Filename:        "/app/lib.k",
+				CoveredLines:    []uint64{1, 3, 4},
+				ExecutableLines: []uint64{1, 2, 3, 4},
+				LineHits:        map[uint64]uint64{1: 5, 3: 1, 4: 1},
+			},
+			"/app/a.k":    a.Files["/app/a.k"],
+			"/app/b.k":    b.Files["/app/b.k"],
+			"/app/idle.k": b.Files["/app/idle.k"],
+		},
+		Summary: kcl.CoverageSummary{Covered: 5, Executable: 7, Percent: 100 * 5.0 / 7.0},
+	}
+	if got := Merge(a, b); !reflect.DeepEqual(got, want) {
+		t.Errorf("Merge(a, b) = %+v, want %+v", got, want)
+	}
+	// The merged reports are not changed.
+	if len(a.Files) != 3 || a.Files["/app/lib.k"].LineHits[1] != 2 || b.Files["/app/lib.k"].LineHits[1] != 3 {
+		t.Errorf("the input reports were changed: %+v, %+v", a, b)
+	}
+}
+
+func TestMergeNil(t *testing.T) {
+	report := testReport()
+	if got := Merge(nil, report); got != report {
+		t.Errorf("Merge(nil, report) = %+v, want the report", got)
+	}
+	if got := Merge(report, nil); got != report {
+		t.Errorf("Merge(report, nil) = %+v, want the report", got)
+	}
+	if got := Merge(nil, nil); got != nil {
+		t.Errorf("Merge(nil, nil) = %+v, want nil", got)
+	}
+}
