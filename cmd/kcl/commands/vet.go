@@ -29,6 +29,12 @@ The kcl code can import the external packages given by '--external'. With
 '--deps', it can also import the dependencies declared in the kcl.mod of its
 package, which are resolved as 'kcl run' resolves them: the dependencies that
 are not cached yet are downloaded, and kcl.mod.lock is updated.
+
+With '--output json', the result is printed as JSON. Each of its errors has a
+type, a message and a location, which is the invalid value in the data file when
+the runtime knows it. 'schema' is the place in the kcl code that the value does
+not conform to, e.g. the check that failed. As with the text output, the exit
+status is 1 when the validation fails.
 `
 	vetExample = `  # Validate the JSON data using the kcl code
   kcl vet data.json code.k
@@ -90,7 +96,9 @@ type VetResult struct {
 	Message  string     `json:"message,omitempty"`
 }
 
-// VetError represents a single validation error in structured format.
+// VetError represents a single validation error in structured format. The
+// location, the message and the code snippet belong to the first place in the
+// error, e.g. the invalid value in the data file.
 type VetError struct {
 	ErrorType   string       `json:"errorType,omitempty"`
 	File        string       `json:"file,omitempty"`
@@ -101,12 +109,14 @@ type VetError struct {
 	Schema      *SchemaError `json:"schema,omitempty"`
 }
 
-// SchemaError represents schema-related error details.
+// SchemaError represents schema-related error details. It is the second place
+// in the error, e.g. the check in the kcl code that failed.
 type SchemaError struct {
-	Filepath string `json:"filepath,omitempty"`
-	Line     int    `json:"line,omitempty"`
-	Column   int    `json:"column,omitempty"`
-	Details  string `json:"details,omitempty"`
+	Filepath    string `json:"filepath,omitempty"`
+	Line        int    `json:"line,omitempty"`
+	Column      int    `json:"column,omitempty"`
+	Details     string `json:"details,omitempty"`
+	CodeSnippet string `json:"codeSnippet,omitempty"`
 }
 
 // NewVetCmd returns the vet command.
@@ -301,7 +311,9 @@ func outputText(success bool, errMsg string, err error) error {
 	return nil
 }
 
-// outputJSON outputs the validation result in JSON format.
+// outputJSON outputs the validation result in JSON format. When the validation
+// failed, it returns an error, so that the command fails as it does with the
+// text output. The error is empty because the JSON result has the details.
 func outputJSON(success bool, errMsg string, err error) error {
 	result := VetResult{
 		Success: success,
@@ -327,85 +339,100 @@ func outputJSON(success bool, errMsg string, err error) error {
 		return jsonErr
 	}
 	fmt.Println(string(jsonOutput))
+	if !success {
+		return errors.New("")
+	}
 	return nil
 }
 
+// The lines of an error of the KCL runtime without the spaces around them, see
+// parseErrorMessage.
+var (
+	// vetTypePattern matches the first line of an error, which is either
+	// 'EvaluationError' or the code and the type of a compile error, e.g.
+	// 'error[E2G22]: TypeError' or 'error[E1001]: InvalidSyntax'.
+	vetTypePattern = regexp.MustCompile(`^(?:error\[\w+\]: (\w+)|(\w+Error))$`)
+	// vetLocationPattern matches '--> <file>:<line>:<column>'. The file can
+	// contain colons, e.g. after the drive letter on Windows.
+	vetLocationPattern = regexp.MustCompile(`^-->\s*(.+):(\d+):(\d+)$`)
+	// vetSnippetPattern matches '<line> | <code>'.
+	vetSnippetPattern = regexp.MustCompile(`^\d+\s*\|(.*)$`)
+	// vetMessagePattern matches '| ^ <message>', or '| <message>' when the
+	// runtime does not know the column.
+	vetMessagePattern = regexp.MustCompile(`^\|\s*(?:\^\s)?(.+)$`)
+)
+
 // parseErrorMessage attempts to parse the error message into structured errors.
-// KCL error format example:
+// The message has one or more errors. Each of them starts with its type, which
+// is followed by the places that the error is about. Data that does not conform
+// to a schema is reported with the place in the data and the one in the schema:
 //
 //	EvaluationError
 //	 --> path/to/file.yaml:3:9
 //	  |
 //	3 | app_name: "test"
 //	  |         ^ Instance check failed
+//	  |
+//
+//	 --> path/to/schema.k:13:1
+//	   |
+//	13 |         regex.match(app_name, r"\[(.+?)\]")
+//	   |  Check failed on the condition
+//	   |
+//
+// A message in another format is returned as a single error.
 func parseErrorMessage(errMsg string) []VetError {
 	var vetErrors []VetError
+	// message and snippet are the fields for the place that the lines belong
+	// to. inMessage reports whether the message goes on in the next line.
+	var message, snippet *string
+	inMessage := false
 
-	// Pattern to match error location: --> filepath:line:column
-	locationPattern := regexp.MustCompile(`-->\s*([^:]+):(\d+):(\d+)`)
-	// Pattern to match error type at the start
-	// Pattern to match error type at the start
-	errorTypePattern := regexp.MustCompile(`^(\w+Error|\w*Exception)`)
-	// Pattern to match the error message after ^
-	messagePattern := regexp.MustCompile(`\^\s*(.+)$`)
-	// Pattern to match code snippet (line number | code)
-	snippetPattern := regexp.MustCompile(`^\s*\d+\s*\|\s*(.+)$`)
-
-	lines := strings.Split(errMsg, "\n")
-
-	var currentError *VetError
-	for _, line := range lines {
+	for _, line := range strings.Split(errMsg, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || line == "|" {
+		if line == "" {
 			continue
 		}
 
-		// Check for error type
-		if matches := errorTypePattern.FindStringSubmatch(line); matches != nil {
-			if currentError != nil {
-				vetErrors = append(vetErrors, *currentError)
-			}
-			currentError = &VetError{
-				ErrorType: matches[1],
-			}
+		// The first line of an error
+		if matches := vetTypePattern.FindStringSubmatch(line); matches != nil {
+			vetErrors = append(vetErrors, VetError{ErrorType: matches[1] + matches[2]})
+			currentError := &vetErrors[len(vetErrors)-1]
+			message, snippet = &currentError.Message, &currentError.CodeSnippet
+			// An error without a location has its message in the next line.
+			inMessage = true
+			continue
+		}
+		if len(vetErrors) == 0 {
 			continue
 		}
 
-		// Check for location
-		if matches := locationPattern.FindStringSubmatch(line); matches != nil {
-			if currentError == nil {
-				currentError = &VetError{}
+		// The first line of a place
+		if matches := vetLocationPattern.FindStringSubmatch(line); matches != nil {
+			file := matches[1]
+			lineNum, _ := strconv.Atoi(matches[2])
+			colNum, _ := strconv.Atoi(matches[3])
+			currentError := &vetErrors[len(vetErrors)-1]
+			if currentError.File == "" {
+				currentError.File, currentError.Line, currentError.Column = file, lineNum, colNum
+			} else {
+				currentError.Schema = &SchemaError{Filepath: file, Line: lineNum, Column: colNum}
+				message, snippet = &currentError.Schema.Details, &currentError.Schema.CodeSnippet
 			}
-			currentError.File = matches[1]
-			if lineNum, err := strconv.Atoi(matches[2]); err == nil {
-				currentError.Line = lineNum
-			}
-			if colNum, err := strconv.Atoi(matches[3]); err == nil {
-				currentError.Column = colNum
-			}
+			inMessage = false
 			continue
 		}
 
-		// Check for error message (contains ^)
-		if matches := messagePattern.FindStringSubmatch(line); matches != nil {
-			if currentError != nil {
-				currentError.Message = strings.TrimSpace(matches[1])
-			}
-			continue
+		if line == "|" {
+			inMessage = false
+		} else if inMessage {
+			*message = strings.TrimPrefix(*message+"\n"+line, "\n")
+		} else if matches := vetSnippetPattern.FindStringSubmatch(line); matches != nil {
+			*snippet = strings.TrimSpace(matches[1])
+		} else if matches := vetMessagePattern.FindStringSubmatch(line); matches != nil {
+			*message = matches[1]
+			inMessage = true
 		}
-
-		// Check for code snippet
-		if matches := snippetPattern.FindStringSubmatch(line); matches != nil {
-			if currentError != nil && currentError.CodeSnippet == "" {
-				currentError.CodeSnippet = strings.TrimSpace(matches[1])
-			}
-			continue
-		}
-	}
-
-	// Don't forget the last error
-	if currentError != nil {
-		vetErrors = append(vetErrors, *currentError)
 	}
 
 	// If parsing failed, return the raw message as a single error
