@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/acarl005/stripansi"
+	"github.com/stretchr/testify/assert"
 	"kcl-lang.io/kcl-go/pkg/spec/gpyrpc"
 )
 
@@ -286,6 +288,309 @@ func TestVetDepsJSONOutput(t *testing.T) {
 	}
 	if !result.Success {
 		t.Errorf("got the result %+v, want a success", result)
+	}
+}
+
+// executeVetJSON runs 'kcl vet' with args and '--output json'. It returns the
+// result and the error of the command.
+func executeVetJSON(t *testing.T, args ...string) (VetResult, error) {
+	t.Helper()
+	var err error
+	out := captureStdout(t, func() {
+		err = executeVet(append(args, "--output", "json")...)
+	})
+	var result VetResult
+	if jsonErr := json.Unmarshal([]byte(out), &result); jsonErr != nil {
+		t.Fatalf("the output is not a JSON result: %v\n%s", jsonErr, out)
+	}
+	return result, err
+}
+
+// TestVetOutputJSON checks the JSON results of validations with the runtime,
+// and that the command fails when the validation fails, as with the text
+// output.
+func TestVetOutputJSON(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The condition has a '^', which also marks the column in an error.
+	code := writeVetFile(t, dir, "user.k", `import regex
+
+schema User:
+    name: str
+    age: int
+
+    check:
+        regex.match(name, r"^[A-Z]"), "name must start with a capital"
+        age >= 18
+`)
+	invalidCode := writeVetFile(t, dir, "invalid.k", `schema User:
+    name: Name
+    age: Age
+`)
+	valid := writeVetFile(t, dir, "valid.yaml", "name: Alice\nage: 18\n")
+	missing := filepath.Join(dir, "missing.yaml")
+	lowercase := writeVetFile(t, dir, "lowercase.yaml", "age: 18\nname: tom\n")
+	minor := writeVetFile(t, dir, "minor.yaml", "name: Tom\nage: 10\n")
+	wrongType := writeVetFile(t, dir, "type.yaml", "name: Tom\nage: x\n")
+	syntaxError := writeVetFile(t, dir, "syntax.yaml", "name: [\n")
+
+	tests := []struct {
+		name       string
+		data, code string
+		want       VetResult
+	}{
+		{
+			name: "valid data",
+			data: valid,
+			code: code,
+			want: VetResult{Success: true, Message: "Validate success!"},
+		},
+		{
+			name: "failed check with a message",
+			data: lowercase,
+			code: code,
+			want: VetResult{ErrCount: 1, Errors: []VetError{{
+				ErrorType:   "EvaluationError",
+				File:        lowercase,
+				Line:        1,
+				Column:      4,
+				Message:     "Instance check failed",
+				CodeSnippet: "age: 18",
+				Schema: &SchemaError{
+					Filepath:    code,
+					Line:        8,
+					Column:      1,
+					Details:     "Check failed on the condition: name must start with a capital",
+					CodeSnippet: `regex.match(name, r"^[A-Z]"), "name must start with a capital"`,
+				},
+			}}},
+		},
+		{
+			name: "failed check without a message",
+			data: minor,
+			code: code,
+			want: VetResult{ErrCount: 1, Errors: []VetError{{
+				ErrorType:   "EvaluationError",
+				File:        minor,
+				Line:        1,
+				Column:      5,
+				Message:     "Instance check failed",
+				CodeSnippet: "name: Tom",
+				Schema: &SchemaError{
+					Filepath:    code,
+					Line:        9,
+					Column:      1,
+					Details:     "Check failed on the condition",
+					CodeSnippet: "age >= 18",
+				},
+			}}},
+		},
+		{
+			name: "wrong type",
+			data: wrongType,
+			code: code,
+			want: VetResult{ErrCount: 1, Errors: []VetError{{
+				ErrorType:   "TypeError",
+				File:        wrongType,
+				Line:        2,
+				Column:      1,
+				Message:     "expected int, got str(x)",
+				CodeSnippet: "age: x",
+				Schema: &SchemaError{
+					Filepath:    code,
+					Line:        5,
+					Column:      5,
+					Details:     "variable is defined here, its type is int, but got str(x)",
+					CodeSnippet: "age: int",
+				},
+			}}},
+		},
+		{
+			name: "errors in the kcl code",
+			data: valid,
+			code: invalidCode,
+			want: VetResult{ErrCount: 2, Errors: []VetError{
+				{
+					ErrorType:   "CompileError",
+					File:        invalidCode,
+					Line:        2,
+					Column:      11,
+					Message:     "name 'Name' is not defined",
+					CodeSnippet: "name: Name",
+				},
+				{
+					ErrorType:   "CompileError",
+					File:        invalidCode,
+					Line:        3,
+					Column:      10,
+					Message:     "name 'Age' is not defined",
+					CodeSnippet: "age: Age",
+				},
+			}},
+		},
+		{
+			name: "syntax error in the data",
+			data: syntaxError,
+			code: code,
+			want: VetResult{ErrCount: 1, Errors: []VetError{{Message: "Failed to Load YAML"}}},
+		},
+		{
+			name: "missing data file",
+			data: missing,
+			code: code,
+			want: VetResult{ErrCount: 1, Errors: []VetError{{
+				ErrorType: "Error",
+				Message:   fmt.Sprintf("the path %q does not exist", missing),
+			}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := executeVetJSON(t, tt.data, tt.code, "--format", "yaml", "-s", "User")
+			if (err == nil) != tt.want.Success {
+				t.Errorf("got the error %v for the result %+v", err, got)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestParseErrorMessage covers the errors that TestVetOutputJSON does not get
+// from the runtime.
+func TestParseErrorMessage(t *testing.T) {
+	tests := []struct {
+		name string
+		msg  string
+		want []VetError
+	}{
+		{
+			name: "paths on Windows",
+			msg: `EvaluationError
+ --> C:\data\tom.json:1:1
+  |
+1 | {"age": 10}
+  | ^ Instance check failed
+  |
+
+  --> C:\kcl\user.k:12:1
+   |
+12 |         age >= 18
+   |  Check failed on the condition
+   |
+
+`,
+			want: []VetError{{
+				ErrorType:   "EvaluationError",
+				File:        `C:\data\tom.json`,
+				Line:        1,
+				Column:      1,
+				Message:     "Instance check failed",
+				CodeSnippet: `{"age": 10}`,
+				Schema: &SchemaError{
+					Filepath:    `C:\kcl\user.k`,
+					Line:        12,
+					Column:      1,
+					Details:     "Check failed on the condition",
+					CodeSnippet: "age >= 18",
+				},
+			}},
+		},
+		{
+			name: "message with several lines",
+			msg: `EvaluationError
+ --> user.k:5:1
+  |
+5 | assert age >= 18, message
+  |  invalid user:
+AgeError: too young
+1 | minors are not allowed
+  |
+
+`,
+			want: []VetError{{
+				ErrorType:   "EvaluationError",
+				File:        "user.k",
+				Line:        5,
+				Column:      1,
+				Message:     "invalid user:\nAgeError: too young\n1 | minors are not allowed",
+				CodeSnippet: "assert age >= 18, message",
+			}},
+		},
+		{
+			name: "assertion without a message",
+			msg: `EvaluationError
+ --> user.k:5:1
+  |
+5 | assert age >= 18
+  |
+  |
+
+`,
+			want: []VetError{{
+				ErrorType:   "EvaluationError",
+				File:        "user.k",
+				Line:        5,
+				Column:      1,
+				CodeSnippet: "assert age >= 18",
+			}},
+		},
+		{
+			name: "several errors with suggestions",
+			msg: `error[E2F04]: CannotFindModule
+ --> user.k:1:1
+  |
+1 | import undefined
+  | ^ Cannot find the module undefined
+  |
+
+
+suggestion: try 'kcl mod add undefined' to download the missing package
+
+
+error[E2L23]: CompileError
+ --> user.k:4:11
+  |
+4 |     name: Name
+  |           ^ name 'Name' is not defined
+  |
+
+`,
+			want: []VetError{
+				{
+					ErrorType:   "CannotFindModule",
+					File:        "user.k",
+					Line:        1,
+					Column:      1,
+					Message:     "Cannot find the module undefined",
+					CodeSnippet: "import undefined",
+				},
+				{
+					ErrorType:   "CompileError",
+					File:        "user.k",
+					Line:        4,
+					Column:      11,
+					Message:     "name 'Name' is not defined",
+					CodeSnippet: "name: Name",
+				},
+			},
+		},
+		{
+			name: "error without a location",
+			msg:  "EvaluationError\nrecursive reference\n\n",
+			want: []VetError{{ErrorType: "EvaluationError", Message: "recursive reference"}},
+		},
+		{
+			name: "other format",
+			msg:  "Cannot find the kcl file, please check the file path user.k",
+			want: []VetError{{Message: "Cannot find the kcl file, please check the file path user.k"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parseErrorMessage(tt.msg))
+		})
 	}
 }
 
