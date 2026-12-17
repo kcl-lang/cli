@@ -22,12 +22,20 @@ Supported conversion modes:
 - auto:            automatically detect the input format
 
 Input can be a local file path or an HTTP/HTTPS URL.
+
+The schemas of a Kubernetes CRD are named after its kind and version, e.g.
+'WidgetV1'. When CRDs of several groups have the same kind and version, the
+names also have the group, e.g. 'ExampleComWidgetV1'. Import such CRDs with one
+command, or else each import overwrites the schemas of the one before.
 `
 	importExample = `  # Generate KCL models from OpenAPI spec
   kcl import -m openapi swagger.json
 
   # Generate KCL models from Kubernetes CRD
   kcl import -m crd crd.yaml
+
+  # Generate KCL models from several Kubernetes CRD files
+  kcl import -m crd crds/*.yaml
 
   # Generate KCL models from JSON
   kcl import data.json

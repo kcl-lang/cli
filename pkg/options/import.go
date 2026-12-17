@@ -4,6 +4,7 @@ package options
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,9 +13,7 @@ import (
 
 	"kcl-lang.io/cli/pkg/fs"
 	"kcl-lang.io/cli/pkg/import/crd"
-	"kcl-lang.io/kcl-go/pkg/logger"
 	"kcl-lang.io/kcl-go/pkg/tools/gen"
-	crdGen "kcl-lang.io/kcl-openapi/pkg/kube_resource/generator"
 	"kcl-lang.io/kcl-openapi/pkg/swagger/generator"
 )
 
@@ -94,52 +93,16 @@ func (o *ImportOptions) Run() error {
 		opts.Mode = gen.ModeTerraformSchema
 	case Auto:
 		opts.Mode = gen.ModeAuto
-	case Crd, OpenAPI:
+	case OpenAPI:
+		var errs []error
 		for _, p := range files {
-			opts := new(generator.GenOpts)
-			// Convert CLI options to generator.GenOpts
-			opts.Spec = p
-			if o.Output != "" {
-				opts.Target = o.Output
-			} else {
-				opts.Target = "."
-			}
-			opts.ValidateSpec = !o.SkipValidation
-			opts.ModelPackage = o.ModelPackage
-			// Set default configurations
-			if err := opts.EnsureDefaults(); err != nil {
-				return err
-			}
-			var specs []string
-			// When the spec is a crd, get OpenAPI spec file from it
-			if mode == Crd {
-				specs, err = crdGen.GetSpecs(&crdGen.GenOpts{
-					Spec: opts.Spec,
-				})
-				if err != nil {
-					logger.GetLogger().Error(err)
-				}
-				// do not run validate spec on spec file generated from crd
-				opts.ValidateSpec = false
-			} else {
-				specs = []string{opts.Spec}
-			}
-			// Generate specs to KCL files
-			for _, spec := range specs {
-				opts.Spec = spec
-				if err := generator.Generate(opts); err != nil {
-					logger.GetLogger().Error(err)
-				}
-			}
-			// Group by the api version
-			if mode == Crd {
-				err := crd.GroupByKclFiles(opts.Target, opts.ModelPackage)
-				if err != nil {
-					return err
-				}
+			if err := o.generateModels(p, !o.SkipValidation); err != nil {
+				errs = append(errs, fmt.Errorf("failed to import %s: %w", p, err))
 			}
 		}
-		return nil
+		return errors.Join(errs...)
+	case Crd:
+		return o.importCrds(files)
 	default:
 		return fmt.Errorf("invalid mode: %s", o.Mode)
 	}
@@ -173,6 +136,54 @@ func (o *ImportOptions) Run() error {
 		}
 	}
 	return nil
+}
+
+// importCrds generates the KCL models of the CRD files and groups them by API
+// version. A file that can't be converted doesn't keep the others from being
+// imported.
+func (o *ImportOptions) importCrds(files []string) error {
+	specs, err := crd.GetSpecs(files)
+	errs := []error{err}
+	imported := 0
+	for _, spec := range specs {
+		// Do not validate the spec, because it is generated from the CRDs.
+		if err := o.generateModels(spec.Path, false); err != nil {
+			errs = append(errs, fmt.Errorf("failed to import %s: %w", strings.Join(spec.Files, ", "), err))
+		} else {
+			imported++
+		}
+		spec.Remove()
+	}
+	if imported > 0 {
+		errs = append(errs, crd.GroupByKclFiles(o.modelsTarget(), o.ModelPackage))
+	} else if len(specs) == 0 && err == nil {
+		errs = append(errs, fmt.Errorf("no CRD found in %s", strings.Join(o.Files, ", ")))
+	}
+	return errors.Join(errs...)
+}
+
+// generateModels generates the KCL models of the OpenAPI spec file.
+func (o *ImportOptions) generateModels(spec string, validate bool) error {
+	opts := &generator.GenOpts{
+		Spec:         spec,
+		Target:       o.modelsTarget(),
+		ValidateSpec: validate,
+		ModelPackage: o.ModelPackage,
+	}
+	// Set default configurations
+	if err := opts.EnsureDefaults(); err != nil {
+		return err
+	}
+	return generator.Generate(opts)
+}
+
+// modelsTarget returns the directory that the package of the models is
+// generated in.
+func (o *ImportOptions) modelsTarget() string {
+	if o.Output != "" {
+		return o.Output
+	}
+	return "."
 }
 
 const (

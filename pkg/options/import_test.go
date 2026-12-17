@@ -244,3 +244,138 @@ func TestAssignData(t *testing.T) {
 	assert.Assert(t, ok)
 	assert.Equal(t, code, genHeader+"\nconfig = [\n    {\n        a = 1\n    }\n    {}\n]\n")
 }
+
+// crdYaml returns a CRD of the kind 'Widget' and the version 'v1', whose spec
+// has the string attribute field.
+func crdYaml(group, field string) string {
+	return `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.` + group + `
+spec:
+  group: ` + group + `
+  scope: Namespaced
+  names: {kind: Widget, plural: widgets, singular: widget}
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {` + field + `: {type: string}}}}}
+`
+}
+
+// runImportModels runs 'kcl import' with the mode for the files and returns
+// the generated models by their path in the package, without the Kubernetes
+// ones, and the error.
+func runImportModels(t *testing.T, mode string, files ...string) (map[string]string, error) {
+	t.Helper()
+	output := t.TempDir()
+	o := NewImportOptions()
+	o.Mode = mode
+	o.Files = files
+	o.Output = output
+	o.ModelPackage = "models"
+	runErr := o.Run()
+
+	models := map[string]string{}
+	base := filepath.Join(output, "models")
+	if _, err := os.Stat(base); os.IsNotExist(err) {
+		return models, runErr
+	}
+	err := filepath.WalkDir(base, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && path == filepath.Join(base, "k8s") {
+			return filepath.SkipDir
+		}
+		if filepath.Ext(path) == ".k" {
+			code, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			name, err := filepath.Rel(base, path)
+			if err != nil {
+				return err
+			}
+			models[filepath.ToSlash(name)] = string(code)
+		}
+		return nil
+	})
+	assert.NilError(t, err)
+	return models, runErr
+}
+
+// The CRDs of different groups can have the same kind and version, e.g. the
+// Gateway v1 of Istio and of the Gateway API. Each of them keeps its schemas,
+// no matter if they are in one file or in several.
+func TestImportCrdsWithSameKind(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	t.Setenv("TMP", tempDir)
+	dir := t.TempDir()
+	first := writeImportFile(t, dir, "first.yaml", crdYaml("example.com", "foo"))
+	second := writeImportFile(t, dir, "second.yaml", crdYaml("other.com", "bar"))
+	both := writeImportFile(t, dir, "both.yaml", crdYaml("example.com", "foo")+"---\n"+crdYaml("other.com", "bar"))
+
+	models, err := runImportModels(t, Crd, first, second)
+	assert.NilError(t, err)
+	assert.Equal(t, len(models), 4)
+	assert.Assert(t, strings.Contains(models["v1/example_com_widget_v1.k"], `apiVersion: "example.com/v1" = "example.com/v1"`))
+	assert.Assert(t, strings.Contains(models["v1/example_com_widget_v1_spec.k"], "foo?: str"))
+	assert.Assert(t, strings.Contains(models["v1/other_com_widget_v1.k"], `apiVersion: "other.com/v1" = "other.com/v1"`))
+	assert.Assert(t, strings.Contains(models["v1/other_com_widget_v1_spec.k"], "bar?: str"))
+
+	oneFileModels, err := runImportModels(t, Crd, both)
+	assert.NilError(t, err)
+	assert.DeepEqual(t, models, oneFileModels)
+
+	// A CRD that is the only one of its kind is not named after its group.
+	models, err = runImportModels(t, Crd, first)
+	assert.NilError(t, err)
+	assert.Equal(t, len(models), 2)
+	assert.Assert(t, strings.Contains(models["v1/widget_v1_spec.k"], "foo?: str"))
+
+	entries, err := os.ReadDir(tempDir)
+	assert.NilError(t, err)
+	assert.Equal(t, len(entries), 0, "the temporary files are not removed")
+}
+
+// A file that can't be converted makes the import fail, but the other files
+// are still imported.
+func TestImportModelsError(t *testing.T) {
+	dir := t.TempDir()
+	crdFile := writeImportFile(t, dir, "crd.yaml", crdYaml("example.com", "foo"))
+	configMap := writeImportFile(t, dir, "configmap.yaml", "apiVersion: v1\nkind: ConfigMap\n")
+	emptyFile := writeImportFile(t, dir, "empty.yaml", "")
+	spec := writeImportFile(t, dir, "spec.json", `{
+  "swagger": "2.0",
+  "info": {"title": "test", "version": "v1"},
+  "paths": {},
+  "definitions": {"Pet": {"type": "object", "properties": {"name": {"type": "string"}}}}
+}`)
+	invalidSpec := writeImportFile(t, dir, "invalid.json", `{"swagger": "2.0"`)
+
+	tests := []struct {
+		name       string
+		mode       string
+		files      []string
+		wantModels int
+		wantErr    string
+	}{
+		{"crd, invalid file first", Crd, []string{configMap, crdFile}, 2, "could not generate swagger spec: " + configMap},
+		{"crd, invalid file last", Crd, []string{crdFile, configMap}, 2, "could not generate swagger spec: " + configMap},
+		{"crd, only an invalid file", Crd, []string{configMap}, 0, "could not generate swagger spec: " + configMap},
+		{"crd, only an empty file", Crd, []string{emptyFile}, 0, "no CRD found in " + emptyFile},
+		{"openapi, invalid file first", OpenAPI, []string{invalidSpec, spec}, 1, "failed to import " + invalidSpec},
+		{"openapi, invalid file last", OpenAPI, []string{spec, invalidSpec}, 1, "failed to import " + invalidSpec},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			models, err := runImportModels(t, tt.mode, tt.files...)
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.Equal(t, len(models), tt.wantModels)
+		})
+	}
+}
