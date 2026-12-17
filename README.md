@@ -123,6 +123,7 @@ kcl run ./examples/kubernetes.k
 - [Log in to OCI registries with credential providers, e.g. GCP Workload Identity](docs/registry-credential-providers.md)
 - [Measure the test coverage with `kcl test --coverage` and upload it to Codecov or Coveralls](docs/test-coverage.md)
 - [Speed up the tests with `kcl test --eval-once`, which evaluates each package once for all of its test cases](docs/test-eval-once.md)
+- [Show the test results in CI with `kcl test --junitfile`, which writes a JUnit XML report](docs/test-junit-report.md)
 - [Write XML with `kcl run --format xml`, and schema attributes decorated with `@info(type="attr")` as XML attributes](docs/run-xml-output.md)
 
 

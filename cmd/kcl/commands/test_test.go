@@ -3,6 +3,8 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -291,4 +293,168 @@ func TestTestCmdEvalOnceCoverage(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, string(lcov), string(evalOnceLcov))
 	assert.NotContains(t, string(evalOnceLcov), "_kcl_test_")
+}
+
+// writeReportTestModule writes a module named app into dir, with a test case
+// named test_same in the packages of dir, dir/a and dir/b/c. The one in b/c
+// fails. The packages of a and b/c import the package lib, which has no test
+// files. The names of the files in skipped start with '_', so '/...' does not
+// select that directory. It returns dir.
+func writeReportTestModule(t *testing.T, dir string) string {
+	t.Helper()
+	writeKclPkg(t, dir, "app", "")
+	importLib := "import lib\n\nx = lib.double(1)\n"
+	files := map[string]string{
+		"main_test.k":          "test_same = lambda {\n    assert a == 1\n}\n",
+		"lib/lib.k":            "double = lambda n: int -> int {\n    n * 2\n}\n",
+		"a/a.k":                importLib,
+		"a/a_test.k":           "test_same = lambda {\n    print(\"x is <2>\")\n    assert x == 2\n}\n",
+		"b/c/c.k":              importLib,
+		"b/c/c_test.k":         "test_same = lambda {\n    assert x == 3, \"x is {}\".format(x)\n}\n\ntest_other = lambda {\n    assert x == 2\n}\n",
+		"skipped/_skip_test.k": "test_skipped = lambda {\n    assert False\n}\n",
+	}
+	for name, code := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		assert.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
+		assert.NoError(t, os.WriteFile(path, []byte(code), 0644))
+	}
+	return dir
+}
+
+// testDuration matches the duration of a test case in the output of 'kcl test'
+// and in a JUnit XML report, which are different in each run.
+var testDuration = regexp.MustCompile(`\(\d+ms\)| time="[\d.]+"`)
+
+// readJUnitReport returns the JUnit XML report at path without the durations.
+func readJUnitReport(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	assert.NoError(t, err)
+	return testDuration.ReplaceAllString(string(data), "")
+}
+
+func TestTestCmdJUnitFile(t *testing.T) {
+	appPath := writeReportTestModule(t, filepath.Join(t.TempDir(), "app"))
+	t.Chdir(appPath)
+	report := filepath.Join(t.TempDir(), "report.xml")
+
+	// The report is written although a test failed.
+	out, err := executeTestCmd(t, "./...", "--junitfile", report)
+	assert.Error(t, err)
+	assert.Contains(t, out, "PASS: 3/4\nFAIL: 1/4\n")
+
+	// The test cases that have the same name are told apart by the package.
+	xml := readJUnitReport(t, report)
+	assert.Contains(t, xml, `<testsuites tests="4" failures="1" errors="0">
+  <testsuite name="app" tests="1" failures="0" errors="0">
+    <testcase name="test_same" classname="app"></testcase>
+  </testsuite>
+  <testsuite name="app/a" tests="1" failures="0" errors="0">
+    <testcase name="test_same" classname="app/a">
+      <system-out>x is &lt;2&gt;&#xA;</system-out>
+    </testcase>
+  </testsuite>
+  <testsuite name="app/b/c" tests="2" failures="1" errors="0">
+    <testcase name="test_same" classname="app/b/c">
+      <failure message="x is 2" type="EvaluationError">`)
+	assert.Contains(t, xml, `</failure>
+    </testcase>
+    <testcase name="test_other" classname="app/b/c"></testcase>
+  </testsuite>
+</testsuites>
+`)
+	assert.NotContains(t, xml, "app/lib")
+}
+
+// TestTestCmdJUnitFileSameResults checks that 'kcl test' tests the same
+// packages and prints the same results with and without a report.
+func TestTestCmdJUnitFileSameResults(t *testing.T) {
+	appPath := writeReportTestModule(t, filepath.Join(t.TempDir(), "app"))
+	report := filepath.Join(t.TempDir(), "report.xml")
+
+	// results returns the sorted lines of the output without the durations,
+	// since the test tool doesn't sort the packages of a '/...' pattern.
+	results := func(args ...string) ([]string, string) {
+		out, err := executeTestCmd(t, args...)
+		lines := strings.Split(testDuration.ReplaceAllString(out, ""), "\n")
+		slices.Sort(lines)
+		if err != nil {
+			return lines, err.Error()
+		}
+		return lines, ""
+	}
+	for _, dir := range []string{".", "b", "b/c"} {
+		t.Chdir(filepath.Join(appPath, filepath.FromSlash(dir)))
+		for _, args := range [][]string{
+			{},
+			{"."},
+			{"./..."},
+			{"..."},
+			{".."},
+			{"../..."},
+			{"a"},
+			{"a/..."},
+			{"./b"},
+			{"b/c"},
+			{"b.c"},
+			{"b/c/..."},
+			{"./b/..."},
+			{"../a"},
+			{appPath + "/b/..."},
+			{"missing"},
+			{"missing/..."},
+			{"a", "./b/..."},
+			{"./...", "--run", "same"},
+			{"./...", "--fail-fast"},
+			{"./...", "--coverage"},
+			{"./...", "--coverage", "--eval-once"},
+		} {
+			want, wantErr := results(args...)
+			got, gotErr := results(append(args, "--junitfile", report)...)
+			assert.Equal(t, want, got, "kcl test %v in %s", args, dir)
+			assert.Equal(t, wantErr, gotErr, "kcl test %v in %s", args, dir)
+		}
+	}
+}
+
+func TestTestCmdJUnitFileInvalidPackage(t *testing.T) {
+	appPath := writeReportTestModule(t, filepath.Join(t.TempDir(), "app"))
+	assert.NoError(t, os.WriteFile(filepath.Join(appPath, "a", "invalid.k"), []byte("y: int = \"s\"\n"), 0644))
+	t.Chdir(appPath)
+	report := filepath.Join(t.TempDir(), "report.xml")
+
+	// The tests stop at the package, as they do without a report, and the
+	// report has the results of the packages before it and the error.
+	out, err := executeTestCmd(t, "./...", "--junitfile", report)
+	assert.ErrorContains(t, err, "expected int, got str(s)")
+	assert.Empty(t, out)
+	xml := readJUnitReport(t, report)
+	assert.Contains(t, xml, `<testsuites tests="2" failures="0" errors="1">`)
+	assert.Contains(t, xml, `    <testcase name="test_same" classname="app"></testcase>`)
+	assert.Contains(t, xml, `  <testsuite name="app/a" tests="1" failures="0" errors="1">
+    <testcase name="app/a" classname="app/a">
+      <error message="expected int, got str(s)" type="TypeError">`)
+	assert.NotContains(t, xml, "app/b/c")
+}
+
+func TestTestCmdJUnitFileNoTestFiles(t *testing.T) {
+	t.Chdir(writeCoverageTestPkg(t, filepath.Join(t.TempDir(), "app"), ""))
+	report := filepath.Join(t.TempDir(), "report.xml")
+	assert.NoError(t, os.WriteFile(report, []byte("<testsuites tests=\"1\"></testsuites>\n"), 0644))
+
+	out, err := executeTestCmd(t, "--junitfile", report)
+	assert.NoError(t, err)
+	assert.Equal(t, "no test files\n", out)
+	// The report of an earlier run is replaced by an empty one.
+	assert.Contains(t, readJUnitReport(t, report), `<testsuites tests="0" failures="0" errors="0"></testsuites>`)
+}
+
+func TestTestCmdJUnitFileWriteError(t *testing.T) {
+	t.Chdir(writeCoverageTestPkg(t, filepath.Join(t.TempDir(), "app"), coverageTestCode))
+	report := filepath.Join(t.TempDir(), "missing", "report.xml")
+
+	out, err := executeTestCmd(t, "--junitfile", report)
+	assert.ErrorContains(t, err, "failed to write the JUnit report")
+	// The results are printed before the report is written.
+	assert.Contains(t, out, "PASS: 2/2\n")
 }
