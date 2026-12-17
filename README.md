@@ -119,6 +119,7 @@ kcl run ./examples/kubernetes.k
 ## Learn More
 
 - [KCL Website](https://kcl-lang.io)
+- [Search the KCL modules on Artifact Hub with `kcl mod search`](docs/mod-search.md)
 - [Log in to OCI registries with credential providers, e.g. GCP Workload Identity](docs/registry-credential-providers.md)
 - [Measure the test coverage with `kcl test --coverage` and upload it to Codecov or Coveralls](docs/test-coverage.md)
 - [Speed up the tests with `kcl test --eval-once`, which evaluates each package once for all of its test cases](docs/test-eval-once.md)

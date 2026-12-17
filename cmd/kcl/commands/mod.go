@@ -13,6 +13,9 @@ const (
   # Init one kcl module
   kcl mod init
 
+  # Search modules on Artifact Hub
+  kcl mod search k8s
+
   # Add dependencies for the current module
   kcl mod add k8s
 
@@ -71,6 +74,7 @@ func NewModCmd() *cobra.Command {
 	cmd.PersistentFlags().BoolVarP(&quiet, "quiet", "q", false, "Set the quiet mode (no output)")
 
 	cmd.AddCommand(NewModInitCmd(cli))
+	cmd.AddCommand(NewModSearchCmd())
 	cmd.AddCommand(NewModAddCmd(cli))
 	cmd.AddCommand(NewModRemoveCmd(cli))
 	cmd.AddCommand(NewModPkgCmd(cli))
